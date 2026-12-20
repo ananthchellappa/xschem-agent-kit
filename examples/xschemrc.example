@@ -1,0 +1,19 @@
+# Example rc for the kit's examples with xschem-claude.
+# xschem-claude finds libraries through registries (library.defs files). Two are used here:
+# the sky130A workarea of the xschem-claude checkout (devices, sky130_fd_pr) and this kit's
+# examples/library.defs (xk). The checkout is $XSCHEM_CLAUDE, else two levels above the binary
+# named by $XSCHEM. `xsch init` writes the same rc with the paths filled in; this one is for a
+# setup without xsch.ini:
+#   XSCHEM=<checkout>/src/xschem xsch netlist lib/xk/dabg_gm1.sch -o /tmp/out --rcfile xschemrc.example
+if {[info exists env(XSCHEM_CLAUDE)]} {
+  set _xc $env(XSCHEM_CLAUDE)
+} elseif {[info exists env(XSCHEM)]} {
+  set _xc [file dirname [file dirname [file normalize $env(XSCHEM)]]]
+} else {
+  error "xschemrc.example: set XSCHEM_CLAUDE to the xschem-claude checkout"
+}
+# XSCHEM_LIBRARY_DEFS is a colon-separated string, not a Tcl list
+set XSCHEM_LIBRARY_DEFS "[file join $_xc sky130A xschem_libs library.defs]:[file join [file dirname [file normalize [info script]]] library.defs]"
+set XSCHEM_LIBRARY_PATH {}
+# the workarea's model directory, which the netlist of a bench names (the sky130 corner block)
+set ::SKYWATER_MODELS [file join $_xc sky130A models libs.tech combined]

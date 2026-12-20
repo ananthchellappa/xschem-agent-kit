@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.scratch/
+xsch_out/
+examples/xsch.ini
+examples/xschemrc
+*.raw

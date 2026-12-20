@@ -1,0 +1,2 @@
+EQUIVALENT: 25 element lines compared
+net renames (old -> new): net1->b1, net2->e1, net3->e2, net4->g2

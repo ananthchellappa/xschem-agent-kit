@@ -1,0 +1,16 @@
+{
+  "name": "xschem-claude",
+  "owner": {
+    "name": "ananthchellappa"
+  },
+  "metadata": {
+    "description": "Tools for xschem-claude: draw, verify and render schematics with Claude."
+  },
+  "plugins": [
+    {
+      "name": "xschem-agent-kit",
+      "source": "./",
+      "description": "Draw, verify and render xschem schematics that human designers accept."
+    }
+  ]
+}

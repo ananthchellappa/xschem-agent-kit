@@ -1,0 +1,134 @@
+# Handoff from the seeding session (2026-12-19)
+
+Written by the agent session that drafted the kit, for the session that owns this
+repository. Everything here was run on the seeding machine on 2026-12-19; nothing is committed.
+
+## What exists and what was verified
+
+- `xsch/` (about 900 lines): parser with exact round trip, Sheet and symbol writers, geometry
+  from `.sym` files (rotation verified against xschem's ROTATION macro), headless netlist runner,
+  deck reader, equivalence guard, auto-net report, overlap estimate, Xvfb render, CLI, sky130
+  device helpers. `python3 -m unittest discover -s tests`: 10 tests pass.
+- `examples/dabg_gm1`: the generator writes `examples/lib/xk/dabg_gm1.{sch,sym}` (flat layout);
+  `dabg_sw4.{sch,sym}` is the switch sub-cell it instantiates. Netlisted with the xschem-claude
+  binary through a registry rc: no `IS MISSING`, no auto-named nets. **Guard against the
+  hand-placed original of the same cell: EQUIVALENT, 25 element lines, four renames**
+  (`net1->b1`, `net2->e1`, `net3->e2`, `net4->g2`; see `examples/dabg_gm1/guard_output.txt`).
+  Rendered (`examples/dabg_gm1/dabg_gm1.png`) and looked at.
+- `python3 -m xsch overlaps` on the example reports three candidates, all real on the render:
+  VOSP's value text touches the VDD rail, VOSQ's long `pwl(...)` text crosses the VSS rail, and
+  the model texts of the two followers MN5/MN6 nearly touch. The first two are the stimulus
+  sources' texts; a designer would shorten the stimulus for the drawing. Left as they are so the
+  example shows the checker finding something true.
+- `CONVENTIONS.md` is the designer's drawing-rules document generalised (IHP-specific remarks
+  kept where they illustrate a rule), with its before/after renders and a sky130 example render.
+
+## Not verified
+
+- **Measure neutrality of a pure net renaming.** Known: reordering device lines moved ngspice
+  transient measures by about 1e-4 relative. Unknown: whether renaming nets alone moves anything
+  (ngspice is believed to number nodes by first appearance). One run of the original and the
+  renamed `dabg_gm1` in a bench would settle it; record the answer in DECISIONS.md.
+- Text extents: the estimate uses xschem's vector-font advance (40 units per character per unit
+  size). Cairo's fonts differ by roughly 20 %. Calibrate against a render when the exact checker
+  comes.
+
+## Open work, in the order that pays
+
+1. **Collision checker with exact extents (M2).** Option: a live headless xschem driven over Tcl
+   (`xschem select text N; xschem get bbox_selected` per sheet text; `instance_bbox` per
+   instance) under Xvfb, since text extents depend on the font backend. Symbol-internal texts
+   cannot be queried one by one with those commands; see what else xschem-claude offers, or
+   keep the estimate for those or render-diff.
+2. **Template placer (M4).** Describe a cell as rails + legs (ordered devices per leg, with node
+   names) and let the tool assign columns and draw the wires per CONVENTIONS.md: mirror row,
+   pair + tail, cascode stack, bench. Left half described, right half mirrored, instance order
+   preserved, guard fallback to label style when no template fits. Estimate from a sibling
+   project for one cell family: 4 to 5 days; unchecked.
+3. **More PDK helpers** (IHP SG13G2, GF180) in `xsch/pdk/`, each a thin attribute-set wrapper
+   like `sky130.py`.
+4. **Examples**: a bench drawn to the bench rules (VDUT ammeter, VDD_DUT / IB / FB / INN labels)
+   and an IHP cell.
+5. **Optional MCP server** over a live xschem process (place, query pin coordinates and boxes,
+   netlist, render). Only worth it once step 1 shows the Tcl round trips are needed often.
+6. **Red-flag lint.** A `redflags` command that reads W, L and `m` of every FET on a sheet and
+   flags: a switch (a FET whose gate is a trim, enable or clock net) above minimum size; a
+   mirror device with W > 1.5 x W_min (per-PDK table in `xsch/pdk/`); a FET current ratio of 10
+   or more read from `m` on one gate net; matched devices sized by `nf` instead of `m`. It
+   prints the items that need a note on the sheet (CONVENTIONS, *Notes a reviewer expects*).
+
+## Since the handoff (2026-12-19, the owning session)
+
+- The owner ruled that xschem-claude is the only target (DECISIONS.md #9). The item "verify on
+  another xschem" is gone from both lists above.
+- `examples/xschemrc.example` now registers the libraries through xschem-claude's registry
+  (`examples/library.defs` for `xk`). The recipe in CLAUDE.md was run with it against the
+  checkout's own libraries: clean netlist, no auto-named nets, render byte-identical to the
+  stored one.
+- The guard no longer lists unchanged subcircuit nets as renames; `overlaps` exits 2 with
+  `INCOMPLETE` when a symbol is not found; text widths are measured unescaped.
+- Instance groups (DECISIONS.md #10): `Sheet.group`, `xsch/groups.py`, the `groups` command and
+  `skills/xschem-groups`. Tried on a scratch copy of `dabg_gm1` with six groups: same deck on
+  xschem-claude, and the premium build reads the groups with nothing to report. The example
+  now carries seven groups, approved by the owner: same deck and render as before, the guard
+  against the original unchanged, and nothing for the premium build to report. An eighth,
+  `mirror_src` (MP0 MP1 MP2, `L nf`), was added when the premium build's guide covered a mirror
+  whose ratio is in `W`: same deck and render again, eight groups read there with nothing to
+  report, and an `L` edit on MP0 alone refused.
+- Made usable by others (DECISIONS.md #11): a marketplace manifest, `bin/xsch` on Claude's PATH,
+  `xsch.ini` and the library registry read by the kit, and the commands `init`, `run`, `verify`,
+  `conventions`. Tried as an outside user would: a fresh project set up with `xsch init`, a cell
+  generated and verified in one call; `init`'s rc netlists a device of each of the three PDK
+  workareas. Not tried: an install from a published marketplace (the repository is not public).
+  22 tests pass.
+- **The template placer (item 2 above) exists**: `xsch/place.py` with `xsch/connect.py` as its
+  self-check, `KINDS` and `device()` in `xsch/pdk/sky130.py`, and `examples/miller_ota`. What
+  was run on xschem-claude: a five-transistor OTA and the two-stage Miller OTA (each device's
+  nets in xschem's netlist equal the description's; renders looked at), and `dabg_gm1`
+  described to the placer (21 devices, 10 columns, the switch as a block, both test sources in
+  series with their gates): EQUIVALENT to the netlist of the hand-drawn example, 25 element
+  lines, no renames. 29 tests pass. Still open under item 2: a bench template (DUT in the
+  centre, stimulus left, load right); wires to a block's pins (they get labels today); the
+  device kinds of IHP SG13G2 and GF180 (item 3); horizontal devices other than a gate's series
+  source and a chain between two nets; a four-pin FET's bulk on a net that is not its source's
+  gets a label. Sheets come out wider than a hand drawing (the estimated text boxes set the
+  column pitch).
+- **The bench template exists (2026-12-20)**: `xsch/bench.py` (`Bench`, on the placer's
+  description half and its self-check), `Sheet.gnd`, `CORNER` in `xsch/pdk/sky130.py`, and
+  `examples/tb_miller_ota`. `xsch init` now carries the workarea's model directories into the
+  rc, and the deck reader keeps a `.control` block out of the element lines. What was run on
+  xschem-claude: fourteen benches around the two example cells and a placer-made 5T OTA
+  whose bias pin is at the left (unity gain, inverting with a
+  series resistor and R parallel C feedback, non-inverting, open loop through an inductor,
+  stacked sources, a pull-up load, a source between two inputs, a series output resistor, a
+  supply filter, a bias sink under its pin, a two-resistor feedback chain, leftovers, and a
+  fully differential bench with clock, bias and common-mode sources). For each, every element's
+  nets in xschem's netlist equal the description's, the order is kept, and no net is
+  auto-named; all renders were looked at. The example bench also runs in ngspice-55 (2.500 V
+  out on 2.5 V in, 51 uA through the meter, 2.600 V after a 100 mV step). 37 tests pass. Open:
+  an element in series in the supply other than the meter stands in the supply row with a
+  label on its DUT-side lead; an element between two pins of one side gets a label on its far
+  lead; a pin beside a metered pin can lose its wire to the meter's name (a label instead);
+  elements with more than two leads and a second sub-cell stand aside with labels; lying
+  elements print their texts turned, as xschem turns them. CONVENTIONS.md says the supplies
+  stand in one column, each with a label; the template draws them in a row under one named
+  supply wire, which is the owner's to rule on.
+
+## How the seeding machine verified
+
+```
+export XSCHEM=<xschem-claude build>/src/xschem     # plus the PDK selection the sourced rc expects
+# rc (.scratch/xschemrc.local): source the sibling project's xschemrc, then append a registry file
+#     with   DEFINE xk <kit>/examples/lib/xk   to XSCHEM_LIBRARY_DEFS (colon-separated string)
+python3 -m xsch netlist examples/lib/xk/dabg_gm1.sch -o /tmp/out --rcfile .scratch/xschemrc.local
+python3 -m xsch overlaps examples/lib/xk/dabg_gm1.sch \
+  --lib <devices library root> --lib <sky130 xschem library root> --lib examples/lib
+```
+`.scratch/` is gitignored; recreate the rc for your machine.
+
+## What must stay out of this repository
+
+The owner's rulings (DECISIONS.md): no files from xschem or its forks (licence), no material
+from the sibling project's confidential telescopic-amplifier work (ideas only), no private
+simulation-environment conventions, and no cells of the owner's other than the ones released
+as examples.

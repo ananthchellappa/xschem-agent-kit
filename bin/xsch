@@ -1,0 +1,4 @@
+#!/bin/sh
+# xschem-agent-kit command line, callable from any directory: the kit is found from this file.
+kit=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd) || exit 1
+PYTHONPATH="$kit${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m xsch "$@"

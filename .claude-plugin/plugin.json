@@ -1,0 +1,8 @@
+{
+  "name": "xschem-agent-kit",
+  "description": "Draw, verify and render xschem schematics that human designers accept: skills for cells, benches, verification and instance groups, backed by the xsch Python library.",
+  "version": "0.1.0",
+  "author": {
+    "name": "ananthchellappa"
+  }
+}
