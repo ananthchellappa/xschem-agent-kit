@@ -32,7 +32,7 @@ name per net, ground symbols, and the check that the drawing is the circuit desc
 |---|---|
 | `tb_miller_ota/gen_tb_miller_ota.py` | the description: `xsch run tb_miller_ota/gen_tb_miller_ota.py` |
 | `lib/xk/tb_miller_ota.sch` | what it writes (a bench has no symbol) |
-| `tb_miller_ota/tb_miller_ota.png` | the render |
+| `tb_miller_ota/tb_miller_ota.png` | the render, with its own frame: `xsch render lib/xk/tb_miller_ota.sch --zoom -750 -395 1110 335 --size 2560 1006` (the whole-sheet frame cuts the end of the longest simulator line) |
 
 What to look for on the render: the DUT in the middle; `VSUP` and `IB` in a row at the left
 under the `VDD` wire; the 0 V meter `VDUT` standing on the DUT's supply pin, the wire between

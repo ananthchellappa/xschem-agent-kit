@@ -238,7 +238,10 @@ prints; the logic is in the modules, which build on each other in this order.
 - `examples/lib/xk/dabg_gm1.{sch,sym}`, `miller_ota.{sch,sym}` and `tb_miller_ota.sch` are
   generator output; `dabg_sw4.{sch,sym}` is not generated. `examples/miller_ota/miller_ota.png`
   and `examples/tb_miller_ota/tb_miller_ota.png` are those sheets' renders: replace one when its
-  template changes the drawing. The bench instantiates `xk/miller_ota`, so a changed symbol of
+  template changes the drawing. The bench's is rendered with its own frame (`xsch render
+  lib/xk/tb_miller_ota.sch --zoom -750 -395 1110 335 --size 2560 1006`): xschem's whole-sheet frame
+  cuts the end of the longest line of the simulator block, so the PNG that `verify` writes is not
+  the stored one. The bench instantiates `xk/miller_ota`, so a changed symbol of
   that cell means regenerating the bench too. `examples/xschemrc.example` repeats by hand what
   `init` writes, the model directory included. The example's render is stored twice, as `examples/dabg_gm1/dabg_gm1.png` and
   `docs/img/dabg_gm1_sky130.png` (the one CONVENTIONS.md shows); replace both.
