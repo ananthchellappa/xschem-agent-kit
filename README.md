@@ -63,7 +63,7 @@ Ask Claude for a cell, a redraw or a bench; the skills drive these commands:
 
 ```
 xsch run gen_cell.py                                   # run a generator script; the kit is importable
-xsch verify lib/mylib/cell.sch                         # netlist, auto-named nets, collisions, groups, render
+xsch verify lib/mylib/cell.sch                         # netlist, auto-named nets, connectivity, collisions, groups, render
 xsch verify lib/mylib/cell.sch --against before.spice  # a redraw: also EQUIVALENT / DIFFERENT, with net renames
 xsch symbol sky130_fd_pr/nfet3_g5v0d10v5               # type, pins, box and template defaults of a symbol
 xsch pins   lib/mylib/cell.sch --inst M1               # absolute pin coordinates
@@ -71,7 +71,7 @@ xsch conventions [heading]                             # the drawing rules, one 
 ```
 
 `verify` prints one line per step and ends with `PASS`, `FAIL: <steps>` or `INCOMPLETE`; the
-single steps are commands too (`netlist`, `guard`, `autonets`, `overlaps`, `groups`, `render`;
+single steps are commands too (`netlist`, `guard`, `autonets`, `erc`, `overlaps`, `groups`, `render`;
 `xsch --help`). The tools are built to keep an agent's token use low: one call instead of six,
 short reports, no paths to repeat, and the rules readable a section at a time. The kit never
 writes to a library it did not create.
@@ -136,6 +136,24 @@ input lines, the load at the right, and whatever joins an output to an input as 
 the bottom. Ground is a ground symbol under each lead; every other net is wired and named once.
 The same self-check applies: a terminal no wire reaches gets a label, and the report says which.
 
+## Connectivity and buses
+
+`xsch erc` (a step of `xsch verify`) counts connections per bit, on the sheet and on the
+sub-cells under it, and fails on: a bit with one connection (an output that drives nothing, an
+input that is not driven), unless a no-connect as wide as its net covers it; a pin whose width
+is not its net's (a bus pin on a rail is written `5*VSS`; N bussed instances take W x N bits or
+W shared); a no-connect of another width than its net; a bus tap on an unnamed net or on
+nothing; two elements with one name once bussed instances are expanded; a sub-cell that
+netlists with an empty body, unless `xsch.ini` names it as `external` (a Verilog-A model the
+simulation supplies). A net that a behavioural source's expression reads (`v(INP)`) or that a
+symbol takes from an attribute (`body=VDD`) counts as connected. The sheet is read by the kit;
+where xschem's netlist counts a named net differently, the netlist wins.
+
+The writer draws buses: `s.bus((0, 0), (190, 0), lab="T[7:0]")`, `s.tap(190, 0, "[4:0]")` (it
+returns where both ends landed), `s.noconn(x, y, 3)`, and a bussed instance is a name,
+`s.inst("devices/res", "R[88:0]", ...)`. `s.inst` returns the placed pins, so a wire starts at
+`p["D"]` and not at a coordinate worked out by hand.
+
 ## How the guard judges
 
 xschem's SPICE netlister walks instances in file order and names unlabelled nets `netN` in
@@ -173,7 +191,9 @@ xschem-claude's own libraries are nested (`<lib>/<cell>/schematic/<cell>.sch`,
 
 Version 0.1: placer (columns of two-lead devices and transistors on two rails, sky130 kinds),
 bench template (one DUT, two-lead elements around it), writer, geometry, netlist runner, guard,
-auto-net check, overlap estimate, instance groups, render, four skills, three examples. Not yet:
+auto-net check, connectivity check with buses, overlap estimate, instance groups, render, four
+skills, three examples. Not yet: a bus pin or a bussed instance in the placer or the bench
+template (by coordinates only);
 in a cell, wiring to a sub-cell's pins (they get labels); in a bench, an element in series in
 the supply other than the meter and an element between two pins of one side (a label each);
 other PDKs' device kinds. Planned beyond that: a collision checker with exact extents, more

@@ -6,6 +6,7 @@
   netlist  SCH [-o OUTDIR]                   headless netlist
   guard    OLD.spice NEW.spice               equivalence under a computed net mapping
   autonets DECK.spice [--subckts]            auto-named nets (netN) in a deck
+  erc      SCH [--deck DECK.spice] [--external CELL]   connectivity per bit: open bits, widths, no-connects, taps
   overlaps SCH                               estimated collisions on a sheet
   groups   SCH                               instance groups on a sheet, checked
   pins     SCH [--inst NAME]                 absolute pin coordinates of placed instances
@@ -14,14 +15,15 @@
   conventions [HEADING | --all]              the drawing rules: the section list, one section, or all
 
 Settings come from xsch.ini in the working directory or a parent (`xsch init` writes one): the
-xschem binary, the rc file, the library registry files and the output directory. Options
-override it: --xschem BIN, --rcfile RC, --defs FILE (repeatable), --lib ROOT (repeatable), -o.
+xschem binary, the rc file, the library registry files, the output directory, and the cells
+whose body the simulation supplies (external). Options override it: --xschem BIN, --rcfile RC,
+--defs FILE (repeatable), --lib ROOT (repeatable), -o, --external CELL (repeatable).
 
-Exit codes: 0 in order. 1 something was found: guard DIFFERENT, auto-named nets, overlap
-candidates, a group problem, a netlist log with IS MISSING or SKIPPING, verify FAIL (overlap
-candidates alone do not fail verify: they are for the render to judge). 2 no verdict: a symbol
-was not found, so its instances were not checked (overlaps, groups, verify), or `symbol` did
-not find the symbol.
+Exit codes: 0 in order. 1 something was found: guard DIFFERENT, auto-named nets, an erc finding,
+overlap candidates, a group problem, a netlist log with IS MISSING or SKIPPING, verify FAIL
+(overlap candidates alone do not fail verify: they are for the render to judge). 2 no verdict:
+a symbol was not found, so its instances were not checked (erc, overlaps, groups, verify), or
+`symbol` did not find the symbol.
 """
 from __future__ import annotations
 
@@ -30,7 +32,7 @@ import os
 import runpy
 import sys
 
-from . import check, config, geom, groups, netlist, place, render, schfile, verify
+from . import check, config, erc, geom, groups, netlist, place, render, schfile, verify
 
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -51,7 +53,7 @@ def main(argv=None) -> int:
     p = sub.add_parser("verify", parents=[libs_opt, run_opt]); p.add_argument("sch"); p.add_argument("-o", "--outdir")
     p.add_argument("--against"); p.add_argument("--no-render", action="store_true")
     p.add_argument("--zoom", nargs=4, type=float); p.add_argument("--display")
-    p.add_argument("--size", nargs=2, type=int, default=(2560, 1400))
+    p.add_argument("--size", nargs=2, type=int, default=(2560, 1400)); p.add_argument("--external", action="append")
 
     p = sub.add_parser("netlist", parents=[run_opt]); p.add_argument("sch"); p.add_argument("-o", "--outdir")
 
@@ -59,10 +61,12 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("autonets"); p.add_argument("deck"); p.add_argument("--subckts", action="store_true")
 
-    for name in ("overlaps", "pins", "groups"):
+    for name in ("overlaps", "pins", "groups", "erc"):
         p = sub.add_parser(name, parents=[libs_opt]); p.add_argument("sch")
         if name == "pins":
             p.add_argument("--inst")
+        if name == "erc":
+            p.add_argument("--deck"); p.add_argument("--external", action="append")
 
     p = sub.add_parser("symbol", parents=[libs_opt]); p.add_argument("symref"); p.add_argument("--raw", action="store_true")
 
@@ -97,10 +101,11 @@ def main(argv=None) -> int:
     libs = [os.path.abspath(x) for x in getattr(a, "lib", [])] or _env_libs() or cfg.libs
     lib_map = config.read_defs([os.path.abspath(x) for x in getattr(a, "defs", [])] or cfg.defs)
     cache = geom.SymbolCache(libs, lib_map)
+    external = getattr(a, "external", None) or cfg.external
 
     if a.cmd == "verify":
         lines, rc = verify.verify(a.sch, a.outdir or cfg.outdir, cache, rcfile, xschem, a.against, not a.no_render,
-                                  tuple(a.zoom) if a.zoom else None, tuple(a.size), a.display)
+                                  tuple(a.zoom) if a.zoom else None, tuple(a.size), a.display, external)
         print("\n".join(lines))
         return rc
     elif a.cmd == "netlist":
@@ -130,6 +135,13 @@ def main(argv=None) -> int:
             print("INCOMPLETE: instances of these symbols were not checked (add --lib or --defs):", " ".join(sorted(cache.missing)))
             return 2
         return 1 if pairs else 0
+    elif a.cmd == "erc":
+        found = erc.check(a.sch, cache, netlist.read_deck(a.deck) if a.deck else None, external)
+        print("\n".join(found) if found else "no findings")
+        if cache.missing:     # their pins were left out, so a net may look open that is not
+            print("INCOMPLETE: instances of these symbols were not read (add --lib or --defs):", " ".join(sorted(cache.missing)))
+            return 2
+        return 1 if found else 0
     elif a.cmd == "groups":
         found, loose = groups.check_groups(schfile.load(a.sch), cache)
         print(groups.report(found, loose))

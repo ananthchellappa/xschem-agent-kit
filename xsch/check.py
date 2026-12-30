@@ -14,10 +14,10 @@ from . import geom, netlist, schfile
 
 
 def auto_named_nets(deck: netlist.Deck, include_subckts: bool = False) -> dict[str, list[str]]:
-    out = {"top": netlist.auto_nets(deck.top)}
+    out = {"top": netlist.auto_nets(deck.top, deck.noconn)}
     if include_subckts:
         for s in deck.subckts:
-            out[s.name] = netlist.auto_nets(s.elements)
+            out[s.name] = netlist.auto_nets(s.elements, s.noconn)
     return {k: v for k, v in out.items() if v}
 
 

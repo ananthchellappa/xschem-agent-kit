@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from xsch import bench, check, config, connect, geom, groups, netlist, place, schfile  # noqa: E402
+from xsch import bench, bus, check, config, connect, erc, geom, groups, netlist, place, schfile  # noqa: E402
 from xsch.__main__ import main  # noqa: E402
 
 os.environ["XSCH_CONFIG"] = os.devnull   # no xsch.ini of the machine leaks into the tests
@@ -391,7 +391,7 @@ class ProjectTests(unittest.TestCase):
             f.write("[xsch]\nxschem = fake_xschem\ndefs =\n    library.defs\noutdir = out\n")
         deck = os.path.join(d, "deck.spice")
         with open(deck, "w") as f:
-            f.write("** sch_path: t.sch\nM1 d g s b nfet W=2\nM2 d2 g s b nfet W=2\n.end\n")
+            f.write("** sch_path: t.sch\nM1 d g s b nfet W=2\nM2 d g s b nfet W=2\n.end\n")
         return deck
 
     def test_settings_and_registry(self):
@@ -453,18 +453,20 @@ class ProjectTests(unittest.TestCase):
             deck = self._project(d)
             good = _fets({"W": "2"}, {"W": "2"})
             good.group("pair_in", ["M1", "M2"], "W L")
+            good.wire(0, -40, 200, -40)          # drain to drain, source to source: no pin is left open
+            good.wire(0, 40, 200, 40)
             with open(os.path.join(d, "t.sch"), "w") as f:
                 f.write(good.dumps())
             with _cwd(d), _env(XSCH_CONFIG=None, XSCHEM=None, FAKE_DECK=deck, FAKE_SAYS=None):
                 rc, out = _run("verify", "t.sch", "--no-render")
-                self.assertEqual(out, "netlist   ok    out/t.spice, 2 device lines\nautonets  ok\noverlaps  none\n"
-                                      "groups    ok    1 group(s)\nPASS\n")
+                self.assertEqual(out, "netlist   ok    out/t.spice, 2 device lines\nautonets  ok\nerc       ok\n"
+                                      "overlaps  none\ngroups    ok    1 group(s)\nPASS\n")
                 self.assertEqual(rc, 0)
                 rc, out = _run("verify", "t.sch", "--no-render", "--against", deck)
                 self.assertIn("guard     ok    EQUIVALENT: 2 element lines compared", out)
                 # an auto-named net, a symbol xschem did not find, a group edited apart: three failures, all named
                 with open(deck, "w") as f:
-                    f.write("M1 d net3 s b nfet W=2\nM2 d2 net3 s b nfet W=3\n.end\n")
+                    f.write("M1 d net3 s b nfet W=2\nM2 d net3 s b nfet W=3\n.end\n")
                 with open(os.path.join(d, "t.sch"), "w") as f:
                     f.write(good.dumps().replace("name=M2\nW=2", "name=M2\nW=3"))
                 with _env(FAKE_SAYS="Symbol not found: lib/thing IS MISSING"):
@@ -974,3 +976,342 @@ class BenchTests(unittest.TestCase):
         s.gnd(30, 20, "GND")
         self.assertEqual(s.dumps(), "C {devices/gnd} 10 20 0 0 {name=l1\nlab=0}\n"
                                     "C {devices/gnd} 30 20 0 0 {name=l2\nlab=GND}\n")
+
+
+# ------------------------------------------------------------------------- buses and connectivity
+def _dsym(path, sym_type, pins, template="name=X1", more="", fmt="@name @pinlist"):
+    """A symbol file with directed pins [(name, dir, x, y)]; `more` is extra lines of its K block."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    body = "".join(f"B 5 {x - 2.5} {y - 2.5} {x + 2.5} {y + 2.5} {{name={n} dir={way}}}\n" for n, way, x, y in pins)
+    with open(path, "w") as f:
+        f.write("v {xschem version=3.4.8RC file_version=1.3}\nG {}\n"
+                f'K {{type={sym_type}\n{more}format="{fmt}"\ntemplate="{template}"}}\n'
+                "V {}\nS {}\nF {}\nE {}\nL 4 -20 -30 20 30 {}\n" + body)
+
+
+def _erc_lib(d):
+    """Labels, pins, a global ground, a no-connect, a bus tap, two-lead devices, and two cells:
+    lib/conv (VIN in, D[7:0] out) and lib/load5 (T[4:0] in)."""
+    dev = os.path.join(d, "devices")
+    for name, t in (("lab_pin", "label"), ("lab_wire", "label"), ("ipin", "ipin"), ("opin", "opin"), ("iopin", "iopin")):
+        _dsym(os.path.join(dev, name + ".sym"), t, [("p", "inout", 0, 0)], "name=p1 lab=x")
+    _dsym(os.path.join(dev, "gnd.sym"), "label", [("p", "inout", 0, 0)], "name=l1 lab=0", "global=ground\n")
+    _dsym(os.path.join(dev, "noconn.sym"), "noconn", [("p", "inout", 0, 0)], "name=l1")
+    _dsym(os.path.join(dev, "bus_tap.sym"), "bus_tap", [("tap", "inout", 10, -10), ("bus", "inout", 0, 0)], "name=l1 lab=[0]")
+    _dsym(os.path.join(dev, "res.sym"), "resistor", [("P", "inout", 0, -30), ("M", "inout", 0, 30)], "name=R1 value=1")
+    _dsym(os.path.join(dev, "vsource.sym"), "vsource", [("p", "inout", 0, -30), ("m", "inout", 0, 30)], "name=V1 value=1")
+    _dsym(os.path.join(d, "pdk", "nfet.sym"), "nmos", [("D", "inout", 20, -30), ("G", "in", -20, 0), ("S", "inout", 20, 30)])
+    _dsym(os.path.join(d, "lib", "conv.sym"), "subcircuit", [("VIN", "in", -100, 0), ("D[7:0]", "out", 100, 0)])
+    _dsym(os.path.join(d, "lib", "load5.sym"), "subcircuit", [("T[4:0]", "in", -60, 0)])
+    return geom.SymbolCache([d])
+
+
+def _front(s):
+    """A source into the converter; the converter's output pin D[7:0] lands at (0, 0)."""
+    v = s.inst("devices/vsource", "VCODE", -300, 60)
+    s.gnd(*v["m"])
+    s.path(v["p"], (-300, 0), (-200, 0))
+    s.lab(-260, 0, "CODE", wire=True)
+    return s.inst("lib/conv", "xadc", -100, 0)
+
+
+def _found(s, cache):
+    return erc.read(schfile.parse(s.dumps()), cache).findings
+
+
+class BusTests(unittest.TestCase):
+    def test_expand_as_xschem_does(self):
+        # each line is what `xschem expandlabel` of xschem-claude answers
+        for label, want in {"T[7:0]": "T[7] T[6] T[5] T[4] T[3] T[2] T[1] T[0]", "5*LO": "LO LO LO LO LO",
+                            "nb[57..55]": "nb57 nb56 nb55", "2*(A,B)": "A B A B", "A[3:0],B": "A[3] A[2] A[1] A[0] B",
+                            "D[0:3]": "D[0] D[1] D[2] D[3]", "A[6:0:2]": "A[6] A[4] A[2] A[0]", "T[7]": "T[7]",
+                            "A[1:0]B": "A[1]B A[0]B", "x,2*y,z[1:0]": "x y y z[1] z[0]", "T[3:3]": "T[3]",
+                            "2*A[1:0]": "A[1] A[0] A[1] A[0]"}.items():
+            self.assertEqual(bus.expand(label), want.split(), label)
+        self.assertEqual(bus.expand("A B"), ["A B"])              # not bus notation: one bit of that name
+        self.assertEqual(bus.expand("2*(A"), ["2*(A"])
+        self.assertEqual(bus.width("R[3:0]"), 4)
+        self.assertEqual(bus.base("T[7:0]"), "T")
+
+    def test_compress_for_reports(self):
+        self.assertEqual(bus.compress(["T[7]", "T[6]", "T[5]"]), "T[7:5]")
+        self.assertEqual(bus.compress(["D[0]", "D[1]", "D[3]"]), "D[0:1],D[3]")
+        self.assertEqual(bus.compress(["LO"] * 5), "5*LO")
+        self.assertEqual(bus.compress(["A", "B[1]", "B[0]", "nb5"]), "A,B[1:0],nb5")
+
+    def test_writer_buses_taps_and_placed_pins(self):
+        with tempfile.TemporaryDirectory() as d:
+            cache = _erc_lib(d)
+            s = schfile.Sheet(header="", cache=cache)
+            self.assertEqual(s.inst("pdk/nfet", "M1", 100, 200), {"D": (120, 170), "G": (80, 200), "S": (120, 230)})
+            self.assertEqual(s.inst("pdk/nfet", "M2", 100, 200, flip=1)["G"], (120, 200))      # mirrored: gate at the right
+            self.assertEqual(s.inst("pdk/nfet", "M3", 100, 200, rot=1)["D"], (130, 220))
+            with self.assertRaisesRegex(KeyError, "pdk/nfet has no pin 'B'; pins: D G S"):
+                s.inst("pdk/nfet", "M4", 0, 0)["B"]
+            with self.assertRaisesRegex(KeyError, "lib/none was not found"):
+                s.inst("lib/none", "X1", 0, 0)["A"]
+            s = schfile.Sheet(header="", cache=cache)
+            s.bus((0, 0), (0, 0), (190, 0), lab="T[7:0]")
+            self.assertEqual(s.tap(190, 0, "[4:0]"), {"tap": (200, -10), "bus": (190, 0)})
+            self.assertEqual(s.tap(190, 0, "[4:0]", flip=1)["tap"], (180, -10))
+            s.noconn(130, -50, 3)
+            s.noconn(130, -50)
+            self.assertEqual(s.dumps(), "N 0 0 190 0 {bus=true}\n"
+                                        "C {devices/lab_wire} 100 0 0 0 {name=l1\nsig_type=std_logic\nlab=T[7:0]}\n"
+                                        "C {devices/bus_tap} 190 0 0 0 {name=l2\nlab=[4:0]}\n"
+                                        "C {devices/bus_tap} 190 0 0 1 {name=l3\nlab=[4:0]}\n"
+                                        "C {devices/noconn} 130 -50 0 0 {name=l4[2:0]}\n"
+                                        "C {devices/noconn} 130 -50 0 0 {name=l5}\n")
+        with self.assertRaisesRegex(FileNotFoundError, "devices/bus_tap was not found"):
+            schfile.Sheet(cache=geom.SymbolCache([])).tap(0, 0, "[0]")
+
+
+class ErcTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+        self.cache = _erc_lib(self.d)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def sheet(self):
+        return schfile.Sheet(cache=self.cache)
+
+    def tapped(self, s):
+        """The converter's bus T[7:0], bits [4:0] tapped off to the load: T[7:5] drive nothing."""
+        _front(s)
+        s.bus((0, 0), (190, 0), lab="T[7:0]")
+        s.bus(s.tap(190, 0, "[4:0]")["tap"], (200, -100), s.inst("lib/load5", "xload", 300, -100)["T[4:0]"])
+
+    def test_open_output_bits(self):
+        s = self.sheet()
+        self.tapped(s)
+        self.assertEqual(_found(s, self.cache), ["xadc D[7:5]: outputs that drive nothing (net T[7:5])"])
+        s = self.sheet()                    # the same connection made by name, no tap
+        _front(s)
+        s.bus((0, 0), (100, 0), lab="T[7:0]")
+        s.bus((160, -100), s.inst("lib/load5", "xload", 300, -100)["T[4:0]"], lab="T[4:0]")
+        self.assertEqual(_found(s, self.cache), ["xadc D[7:5]: outputs that drive nothing (net T[7:5])"])
+        s = self.sheet()                    # nothing drawn on the pin at all
+        _front(s)
+        self.assertEqual(_found(s, self.cache), ["xadc D[7:0]: outputs that drive nothing (an unnamed net)"])
+
+    def test_a_no_connect_of_the_net_width_waives(self):
+        for width, want in ((3, []), (1, ["l6: a 1-bit no-connect on the 3-bit net T[7:5]; name it l6[2:0]"])):
+            s = self.sheet()
+            self.tapped(s)
+            s.bus(s.tap(120, 0, "[7:5]")["tap"], (130, -50))
+            s.noconn(130, -50, width)
+            self.assertEqual(_found(s, self.cache), want)
+        for width, want in ((8, []), (1, ["l3: a 1-bit no-connect on an unnamed net 8 bits wide; name it l3[7:0]"])):
+            s = self.sheet()                # straight on the pin, no name
+            _front(s)
+            s.noconn(0, 0, width)
+            self.assertEqual(_found(s, self.cache), want)
+
+    def test_pin_and_net_widths(self):
+        for wide, want in ((False, ["xload T[4:0]: 5 bits on the 1-bit net LO; for one net on every bit write 5*LO"]), (True, [])):
+            s = self.sheet()
+            pin = s.inst("lib/load5", "xload", 300, -100)["T[4:0]"]
+            v = s.inst("devices/vsource", "VLO", 0, 60)
+            s.gnd(*v["m"])
+            if wide:
+                s.path(v["p"], (0, 0), (60, 0))
+                s.lab(30, 0, "LO", wire=True)
+                s.bus((140, -100), pin, lab="5*LO")
+            else:
+                s.path(v["p"], (0, -100), pin)
+                s.lab(100, -100, "LO", wire=True)
+            self.assertEqual(_found(s, self.cache), want)
+
+    def test_bussed_instances(self):
+        s = self.sheet()
+        for x, name, lab in ((0, "RA[3:0]", "A[3:0]"), (100, "RB[1:0]", "A[3:0]"), (200, "RC[3:0]", "S"), (300, "RD", "S"),
+                             (400, "RE[9:0]", "A[3:0],B[5:0]"), (500, "RF[5:0]", "B[5:0]")):
+            r = s.inst("devices/res", name, x, 0)
+            s.gnd(*r["M"])
+            s.lab(*r["P"], lab)
+        # RB takes A[3] and A[2] only, as xschem netlists it; a shared scalar net and W x N are right
+        self.assertEqual(_found(s, self.cache), ["RB[1:0] P: 1 bit x 2 instances on the 4-bit net A[3:0]"])
+        s = self.sheet()
+        for x, name, lab in ((0, "xa[1:0]", "B[9:0]"), (300, "xb[1:0]", "C[4:0]"), (600, "xc", "H[6:0]")):
+            s.lab(*s.inst("lib/load5", name, x, 0)["T[4:0]"], lab)
+        self.assertEqual(_found(s, self.cache), ["xc T[4:0]: 5 bits on the 7-bit net H[6:0]",
+                                                 "xa[1:0] T[4:0]: inputs that are not driven (net B[9:0])",
+                                                 "xc T[4:0]: inputs that are not driven (net H[6:2])"])
+
+    def test_taps_are_connectors(self):
+        s = self.sheet()                    # the bus stops short; the load is wired to the tap's bus end
+        _front(s)
+        s.bus((0, 0), (100, 0), lab="T[7:0]")
+        s.tap(190, 0, "[4:0]")
+        s.bus((190, 0), (190, -100), s.inst("lib/load5", "xload", 300, -100)["T[4:0]"])
+        self.assertEqual(_found(s, self.cache), ["xadc D[7:0]: outputs that drive nothing (net T[7:0])",
+                                                 "xload T[4:0]: inputs that are not driven (an unnamed net)",
+                                                 "l4: its bus end is on an unnamed net", "l4: its tapped end is on nothing"])
+        s = self.sheet()
+        s.bus((0, 0), (300, 0), lab="A[7:0]")
+        s.lab(*s.inst("devices/res", "R1", 0, 30)["M"], "X")      # A[7:0] and X are in use elsewhere on the sheet
+        for x, lab in ((40, "[9:8]"), (140, "[2:1]"), (240, "[0]")):
+            t = s.tap(x, 0, lab)
+            if lab != "[0]":
+                s.bus(t["tap"], (x + 10, -60))
+        got = _found(s, self.cache)
+        for want in ("l3: selects A[9:8], which the bus A[7:0] does not have", "l4: its tapped net A[2:1] connects nothing",
+                     "l5: its tapped end is on nothing"):
+            self.assertIn(want, got)
+        # the forms of a tap's label: a slice and digits append to the bus's base name, anything else is a name
+        s = self.sheet()
+        s.bus((0, 0), (300, 0), lab="A[7:0]")
+        for x, lab in ((40, "[3]"), (140, "12"), (240, "X")):
+            s.lab(*s.inst("devices/res", f"R{x}", x + 10, -90)["P"], "TOP")
+            s.bus(s.tap(x, 0, lab)["tap"], (x + 10, -60))
+        self.assertEqual([f.split(" of ")[1] for f in _found(s, self.cache) if " M: " in f], ["net A[3]", "net A12", "net X"])
+
+    def test_floating_gate_cell_pin_and_names(self):
+        s = self.sheet()
+        m = s.inst("pdk/nfet", "M1", 0, 0)
+        s.lab(*m["D"], "OUT")
+        s.gnd(*m["S"])
+        r = s.inst("devices/res", "R1", 20, -60)
+        s.lab(*r["P"], "VDD")
+        s.pin("ipin", -200, 100, "EN")
+        s.pin("opin", 200, 100, "OUT")
+        s.pin("ipin", -200, 200, "VDD")
+        self.assertEqual(_found(s, self.cache), ["M1 G: an input that is not driven (an unnamed net)",
+                                                 "EN: a pin of the cell that nothing in it is connected to"])
+        s = self.sheet()
+        for x, name in ((0, "RB[3:0]"), (100, "RB2"), (200, "RT[3..2]"), (300, "RT3")):
+            r = s.inst("devices/res", name, x, 0)
+            s.gnd(*r["M"])
+            s.lab(*r["P"], "S")
+        self.assertEqual(_found(s, self.cache), ["RB[2] and RB2 are one name once the brackets are dropped",
+                                                 "two elements are named RT3"])
+
+    def test_sub_cells_the_deck_and_the_command(self):
+        s = self.sheet()                    # load5 itself: four resistors on a five-bit pin
+        s.pin("ipin", -100, 0, "T[4:0]")
+        r = s.inst("devices/res", "R[3:0]", 0, 60)
+        s.bus((-100, 0), (0, 0), r["P"])
+        s.gnd(*r["M"])
+        s.write(os.path.join(self.d, "lib", "load5.sch"))
+        top = self.sheet()
+        self.tapped(top)
+        s = top
+        s.bus(s.tap(120, 0, "[7:5]")["tap"], (130, -50))
+        s.noconn(130, -50, 3)
+        path = s.write(os.path.join(self.d, "top.sch"))
+        sub = ["load5: R[3:0] P: 1 bit x 4 instances on the 5-bit net T[4:0]",
+               "load5: T[0]: a pin of the cell that nothing in it is connected to"]
+        self.assertEqual(erc.check(path, self.cache), sub)
+        # the deck adds the sub-cell with an empty body, and a one-connection net the sheet does not show
+        deck = _deck("xadc CODE T[7] T[6] T[5] T[4] T[3] T[2] T[1] T[0] conv\nxload T[4] T[3] T[2] T[1] T[0] load5\n"
+                     "VCODE CODE 0 13\nR9 STRAY 0 1k\n* noconn T[7:5]\n.subckt conv VIN D[7] D[6]\n.ends\n"
+                     ".subckt load5 T[4] T[3] T[2] T[1] T[0]\nR[3] T[4] 0 1\nR[2] T[3] 0 1\nR[1] T[2] 0 1\nR[0] T[1] 0 1\n.ends\n")
+        self.assertEqual(erc.check(path, self.cache, deck),
+                         sub + ["conv: an empty body in the netlist (a symbol with no schematic behind it)",
+                                "R9: the only connection of net STRAY in the netlist (not seen on the sheet)"])
+        rc, out = _run("erc", path, "--lib", self.d)
+        self.assertEqual((rc, out), (1, "\n".join(sub) + "\n"))
+        os.remove(os.path.join(self.d, "lib", "load5.sch"))
+        self.assertEqual(_run("erc", path, "--lib", self.d), (0, "no findings\n"))
+        os.remove(os.path.join(self.d, "lib", "conv.sym"))                 # a symbol that is not found: no verdict
+        rc, out = _run("erc", path, "--lib", self.d)
+        self.assertEqual(rc, 2)
+        self.assertTrue(out.startswith("no findings\nINCOMPLETE"))
+
+    def test_a_net_taken_from_an_attribute_and_the_deck_count(self):
+        self.assertEqual(erc.attr_nets("@spiceprefix@name @pinlist @body sky130_fd_pr__@model L=@L W=@W"), ["body"])
+        self.assertEqual(erc.attr_nets("@name @@A @VGND @VNB @VPB @VPWR @@Y @prefix\\\\inv_1"), ["VGND", "VNB", "VPB", "VPWR"])
+        self.assertEqual(erc.attr_nets("@name @pinlist @value m=@m"), [])
+        self.assertEqual(erc.attr_nets("@name @pinlist @symname"), [])
+        _dsym(os.path.join(self.d, "pdk", "fet3.sym"), "nmos", [("D", "inout", 20, -30), ("G", "in", -20, 0), ("S", "inout", 20, 30)],
+              "name=M1 body=VSS", fmt="@name @pinlist @body @model W=@W")
+        # on the instance, or the symbol's default; a net that only an attribute names is no finding either
+        for body, port in (({"body": "VDD"}, "VDD"), ({}, "VSS"), ({"body": "VBB"}, None)):
+            s = self.sheet()
+            m = s.inst("pdk/fet3", "M1", 0, 0, attrs=body)
+            s.lab(*m["D"], "A")
+            s.lab(*m["G"], "A")
+            s.gnd(*m["S"])
+            s.pin("iopin", -200, 0, "A")
+            if port:
+                s.pin("iopin", -200, 100, port)                          # the body is its only connection in the cell
+            self.assertEqual(_found(s, self.cache), [])
+        s = self.sheet()
+        s.pin("iopin", -200, 100, "VDD")                                 # without the device, the pin is open
+        self.assertEqual(_found(s, self.cache), ["VDD: a pin of the cell that nothing in it is connected to"])
+        # the deck's count wins for a named net: two connections there, and the open bit is dropped
+        s = self.sheet()
+        r = s.inst("devices/res", "R1", 0, 0)
+        s.lab(*r["P"], "X")
+        path = s.write(os.path.join(self.d, "one.sch"))
+        self.assertEqual(erc.check(path, self.cache), ["R1 P: the only connection of net X", "R1 M: the only connection of an unnamed net"])
+        self.assertEqual(erc.check(path, self.cache, _deck("R1 X net1 1\nXM1 A B X hidden\n")),
+                         ["R1 M: the only connection of an unnamed net", "XM1: the only connection of net A in the netlist (not seen on the sheet)",
+                          "XM1: the only connection of net B in the netlist (not seen on the sheet)"])
+
+    def test_a_net_an_expression_reads_is_connected(self):
+        self.assertEqual(erc.reads("V = 'max(0, min(v(VDD), 1e4*(v(inp) - V(INN)))) + v(a, b[3]) + inv(x) + v(x1.n) + v(@n)'"),
+                         ["VDD", "inp", "INN", "a", "b[3]"])
+        for value, want in (("'1e4*(v(inp) - v(INN)) + v(VDD)'", []),      # the case of the name does not matter to a simulator
+                            ("1", ["INP: a pin of the cell that nothing in it is connected to",
+                                   "INN: a pin of the cell that nothing in it is connected to",
+                                   "VDD: a pin of the cell that nothing in it is connected to"])):
+            s = self.sheet()                 # a cell that is one behavioural source: no terminal sits on its inputs
+            for y, name in ((-100, "INP"), (-60, "INN"), (-20, "VDD")):
+                s.pin("ipin", -300, y, name)
+            b = s.inst("devices/vsource", "B1", 0, 0, value=value)
+            s.gnd(*b["m"])
+            s.wire(*b["p"], 100, -30)
+            s.pin("opin", 100, -30, "OUT")
+            self.assertEqual(_found(s, self.cache), want)
+        s = self.sheet()                     # a net the expression alone names is no finding of its own
+        b = s.inst("devices/vsource", "B1", 0, 0, value="v(nowhere)")
+        s.gnd(*b["m"])
+        s.lab(*b["p"], "X")
+        s.lab(*s.inst("devices/res", "R1", 200, 0)["P"], "Y")
+        path = s.write(os.path.join(self.d, "b.sch"))
+        self.assertEqual(erc.check(path, self.cache), ["B1 p: the only connection of net X", "R1 P: the only connection of net Y",
+                                                       "R1 M: the only connection of an unnamed net"])
+        # in the deck a read counts too: Y has one terminal and one reader there, X has two terminals,
+        # and Z (one terminal, read by B2) is not reported from the deck
+        for text in ("B1 X 0 V = 'v(y)'\nR1 Y net1 1\nR2 X 0 1\n",
+                     "B1 X 0 V = '2*v(y)'\nR1 Y net1 1\nR2 X 0 1\nR3 Z 0 1\nB2 Q 0 V = 'v(z)'\nR4 Q 0 1\n"):
+            self.assertEqual(erc.check(path, self.cache, _deck(text)), ["R1 M: the only connection of an unnamed net"])
+        self.assertEqual(erc.check(path, self.cache, _deck("B1 X 0 V = 1\nR1 Y net1 1\nR2 X 0 1\nR3 Z 0 1\n"))[-1],
+                         "R3: the only connection of net Z in the netlist (not seen on the sheet)")
+
+    def test_a_cell_whose_body_the_simulation_supplies(self):
+        s = self.sheet()
+        self.tapped(s)
+        s.bus(s.tap(120, 0, "[7:5]")["tap"], (130, -50))
+        s.noconn(130, -50, 3)
+        path = s.write(os.path.join(self.d, "top.sch"))
+        deck = _deck("xadc CODE T[7] T[6] T[5] T[4] T[3] T[2] T[1] T[0] conv\nxload T[4] T[3] T[2] T[1] T[0] load5\nVCODE CODE 0 13\n"
+                     ".subckt conv VIN D[7] D[6]\n.ends\n.subckt load5 T[4] T[3]\nR1 T[4] T[3] 1\n.ends\n")
+        plain = ["conv: an empty body in the netlist (a symbol with no schematic behind it)"]
+        self.assertEqual(erc.check(path, self.cache, deck), plain)
+        self.assertEqual(erc.check(path, self.cache, deck, ["CONV"]), [])
+        _touch(os.path.join(self.d, "lib", "conv.va"))
+        self.assertEqual(erc.check(path, self.cache, deck),
+                         ["conv: an empty body in the netlist: no schematic, and its Verilog-A file is not in this deck "
+                          "(if the simulation supplies the body, name the cell under external in xsch.ini)"])
+        with open(os.path.join(self.d, "xsch.ini"), "w") as f:
+            f.write("[xsch]\nexternal = conv other\n")
+        with _env(XSCH_CONFIG=os.path.join(self.d, "xsch.ini")):
+            self.assertEqual(config.load().external, ["conv", "other"])
+            dk = os.path.join(self.d, "top.spice")
+            with open(dk, "w") as f:
+                f.write("xadc CODE T[7] T[6] T[5] T[4] T[3] T[2] T[1] T[0] conv\nxload T[4] T[3] T[2] T[1] T[0] load5\n"
+                        "VCODE CODE 0 13\n.subckt conv VIN D[7]\n.ends\n")
+            rc, out = _run("erc", path, "--lib", self.d, "--deck", dk)
+        self.assertEqual((rc, out), (0, "no findings\n"))
+        self.assertEqual(erc.veriloga_of(os.path.join(self.d, "lib", "load5.sym")), None)
+
+    def test_auto_names_of_open_buses_and_no_connects(self):
+        deck = _deck("x1 A net1_7 net1_6 net2 net3_0 net4 conv\n* noconn #net1\n* noconn #net4\n"
+                     ".subckt conv A B C D E F\nR1 A net9 1\n.ends\n")
+        self.assertEqual(deck.noconn, ["#net1", "#net4"])
+        self.assertEqual(check.auto_named_nets(deck, include_subckts=True), {"top": ["net2", "net3_0"], "conv": ["net9"]})

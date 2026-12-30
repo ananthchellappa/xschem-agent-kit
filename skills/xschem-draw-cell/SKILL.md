@@ -82,9 +82,15 @@ s.pin("iopin", 0, -700, "VDD", flip=1); s.wire(0, -700, 1200, -700)
 pdk.fet(s, "MP1", "p", 300, -640, 6, 6, "VDD")        # W=6 L=6, body VDD
 s.wire(320, -670, 320, -700)                           # the lead to the rail, 30 units
 s.lab(260, -640, "vbp"); s.leg(320, -700, "2 uA")
+s.pin("ipin", 0, -300, "T[4:0]"); s.bus((0, -300), (400, -300))   # a multi-bit signal: one bus pin on a drawn bus
+t = s.tap(200, -300, "[3]")                            # a tap: wire bit T[3] on from t["tap"]
+r = s.inst("devices/res", "R[88:0]", 600, -100)        # a bussed instance (89 units); inst returns {pin: (x, y)}
+s.bus(r["P"], (600, -200), lab="TAP[88:0]")            # a bus is its name: lab puts the label on it
+s.noconn(600, -200, 89, rot=1)                         # open on purpose: one no-connect as wide as the net; rot 1 marks above
 s.write(cell_paths("lib/mylib", "cell")[0])
 ```
-Geometry comes from the symbols, never from memory: `xsch symbol LIB/CELL` (pins, box,
+Geometry comes from the symbols, never from memory: `s.inst` and the `pdk` helpers return
+`{pin: (x, y)}` with rotation and flip applied; `xsch symbol LIB/CELL` (pins, box,
 defaults), `xsch pins cell.sch --inst M1` (where they landed). `flip 1` mirrors x; a vertical
 two-pin device with `rot 1` has its first pin at +x, with `rot 3` at -x. The rules the writer
 cannot enforce are yours: rails as wires, bodies stubbed to the source, one visible diode tap

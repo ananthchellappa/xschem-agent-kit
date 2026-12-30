@@ -56,6 +56,29 @@ repository. Everything here was run on the seeding machine on 2026-12-19; nothin
    mirror device with W > 1.5 x W_min (per-PDK table in `xsch/pdk/`); a FET current ratio of 10
    or more read from `m` on one gate net; matched devices sized by `nf` instead of `m`. It
    prints the items that need a note on the sheet (CONVENTIONS, *Notes a reviewer expects*).
+7. **Buses in the two templates.** The placer and the bench template do not hold a bus pin or a
+   bussed instance (their self-check, `xsch.connect`, reads names as scalars; `xsch.erc` has
+   the bus reading to build on). Wanted with it: in a bench, a block in the stimulus chain
+   (source, converter, bus, tap, DUT bus pin) and DUT pins left open on purpose
+   (`b.dut(..., open="D[7:5]")` drawn as a tap and a no-connect of that width); in a cell, wires
+   to a sub-cell block's pins where a pin faces a lead or a rail, and regular structures as
+   primitives that write their own bundles (a series string with taps and single end units, a
+   binary select tree, a bank of like devices).
+8. **Project commands.** `xsch rename OLD NEW` for a library or a cell (move, registry line,
+   every instance reference, the text mentions it left alone listed, each touched sheet proved
+   EQUIVALENT); `xsch where-used LIB/CELL` and `xsch deps SHEET` from the instance records.
+9. **Generated sheets and hand edits.** `Sheet.write` stamps what it wrote and refuses to
+   overwrite a sheet edited since; `xsch status` lists such sheets; `xsch run GEN.py --out DIR`
+   writes elsewhere; `xsch diff A.sch B.sch` in circuit terms (instances added, removed, moved,
+   re-parameterised, and from the two netlists which pins changed net).
+10. **xschem's own voice.** `xsch tcl SCRIPT [SHEET]` (a Tcl script in headless xschem with the
+    kit's hygiene and absolute paths), and the netlister's messages (`xschem netlist -messages`)
+    in `xsch netlist --messages` and as a line of `xsch verify`.
+11. **Smaller.** A guard option that ignores brackets in element names (`RT30` against `RT[30]`)
+    and reports a sub-cell's port-order change separately; in `xsch.ini`, `layout = nested` for
+    the writers, an `env` line, and `xsch init --ini-only`; `write_sym(shape="amp")`; two
+    reviewer-note rows (an ideal amplifier in a DC loop carries its output limits; a tap-select
+    trim states the junction leak of its tree at the top temperature).
 
 ## Since the handoff (2026-12-19, the owning session)
 
@@ -113,6 +136,29 @@ repository. Everything here was run on the seeding machine on 2026-12-19; nothin
   elements print their texts turned, as xschem turns them. CONVENTIONS.md says the supplies
   stand in one column, each with a label; the template draws them in a row under one named
   supply wire, which is the owner's to rule on.
+- **Connectivity check and buses (2026-12-29).** Suggested by a session that drew a trimmed
+  reference with the kit (a resistor string, a select tree, a trim bus, a bench with a converter
+  on the bus); items 7 to 11 above are the rest of its list. New: `xsch/bus.py` (bus notation),
+  `xsch/erc.py` and `xsch erc`, the `erc` step of `xsch verify`, `Sheet.bus`, `Sheet.tap`,
+  `Sheet.noconn`, `Sheet.inst` and the PDK helpers returning the placed pins, *Buses* in
+  CONVENTIONS.md. `autonets` now also takes `netN_K` (a bit of an unnamed bus) and leaves out a
+  net under a no-connect. Measured on xschem-claude, not assumed: `xschem expandlabel` on 17
+  label forms equals `bus.expand`; a tap's net name on 9 label forms (a slice or digits append
+  to the bus's base name, anything else is taken as a name); bit assignment of bussed instances
+  on 9 width combinations (element k, pin bit j takes net bit (k*W + j) mod the net's width); an
+  open bus pin netlists as `net1_7 ... net1_0`; a scalar no-connect on an 8-bit pin shorts its
+  bits into one net. On eight test sheets from that session and six probes of mine, each finding
+  agrees with the deck, the two correct sheets pass and the six faulty ones fail with the fault
+  named; the kit's three examples and `dabg_sw4` still PASS. First use on a real bench found
+  its wiring fault and raised two false alarms, both fixed: a net that an expression reads
+  (`v(INP)` in a behavioural source's value) now counts as connected, on the sheet and in the
+  deck; a cell whose body is a Verilog-A file is reported as such, and a project accepts it
+  with `external = <cell>` in `xsch.ini`. 51 tests pass. Open: the check
+  descends into every sub-cell that has a schematic, a PDK library's cells included, so a
+  finding there fails the user's sheet; `spice_ignore=short` is read as "not an element"; it
+  does not check that one sheet uses one bus notation. The rulings behind the rules reached this
+  session second-hand; the owner confirmed them on 2026-12-29 and they are DECISIONS.md #12 to
+  #15.
 
 ## How the seeding machine verified
 

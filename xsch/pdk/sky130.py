@@ -48,7 +48,7 @@ def fet_attrs(kind: str, W, L, body: str, mult=1) -> dict[str, str]:
 def fet(s: Sheet, name: str, kind: str, x: float, y: float, W, L, body: str,
         flip: int = 0, rot: int = 0, mult: int = 1, lib: str = LIB) -> None:
     """A 3-terminal FET symbol; body is the net name the symbol's body attribute takes."""
-    s.inst(f"{lib}/{FET_MODELS[kind][0]}", name, x, y, rot, flip, fet_attrs(kind, W, L, body, mult))
+    return s.inst(f"{lib}/{FET_MODELS[kind][0]}", name, x, y, rot, flip, fet_attrs(kind, W, L, body, mult))
 
 
 def res(s: Sheet, name: str, x: float, y: float, L, ns: int = 1, width: str = "0p69",
@@ -59,19 +59,19 @@ def res(s: Sheet, name: str, x: float, y: float, L, ns: int = 1, width: str = "0
     attrs = {"L": str(L), "model": model, "spiceprefix": "X", "mult": "1"}
     if ns != 1:
         attrs["ns"] = str(ns)
-    s.inst(f"{lib}/{model}", name, x, y, rot, flip, attrs)
+    return s.inst(f"{lib}/{model}", name, x, y, rot, flip, attrs)
 
 
 def cap_mim(s: Sheet, name: str, x: float, y: float, W, L, MF: int = 1, flip: int = 0, rot: int = 0,
             model: str = "cap_mim_m3_1", lib: str = LIB) -> None:
-    s.inst(f"{lib}/{model}", name, x, y, rot, flip,
+    return s.inst(f"{lib}/{model}", name, x, y, rot, flip,
            {"model": model, "W": str(W), "L": str(L), "MF": str(MF), "spiceprefix": "X"})
 
 
 def npn(s: Sheet, name: str, x: float, y: float, m: int = 1, flip: int = 0,
         substrate: str | None = "VSS", model: str = "npn_05v5_W1p00L1p00", lib: str = LIB) -> None:
     """npn_05v5 with its substrate pin labelled (the pin sits on the device axis at (20,0))."""
-    s.inst(f"{lib}/npn_05v5", name, x, y, 0, flip, {"model": model, "m": str(m), "spiceprefix": "X"})
+    return s.inst(f"{lib}/npn_05v5", name, x, y, 0, flip, {"model": model, "m": str(m), "spiceprefix": "X"})
     if substrate:
         s.lab(x - 20 if flip else x + 20, y, substrate, flip=0 if flip else 1)
 

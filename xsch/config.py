@@ -10,6 +10,9 @@ directly. It saves repeating the same options on every command:
              library.defs
     lib    =                      (extra library roots, one per line; rarely needed with defs)
     outdir = xsch_out
+    external =                    (cells whose body is not a schematic and that the simulation
+                                   supplies, a Verilog-A model for one: `xsch erc` accepts their
+                                   empty body in the netlist)
 
 A relative path is taken from the file's own directory; ~ and ${VAR} are expanded. A
 command-line option wins over the environment ($XSCHEM, $XSCH_LIBS), which wins over the file.
@@ -37,6 +40,7 @@ class Settings:
     defs: list[str] = field(default_factory=list)
     libs: list[str] = field(default_factory=list)
     outdir: str = ""
+    external: list[str] = field(default_factory=list)   # cells whose empty body in the netlist is accepted
 
 
 def _expand(path: str, base: str) -> str:
@@ -77,7 +81,7 @@ def load(start: str | None = None) -> Settings:
         return [_expand(v, base) for v in (sec.get(key) or "").splitlines() if v.strip()]
 
     return Settings(path, one("xschem"), one("rcfile"), many("defs"), many("lib"),
-                    one("outdir") or os.path.join(base, "xsch_out"))
+                    one("outdir") or os.path.join(base, "xsch_out"), (sec.get("external") or "").split())
 
 
 def read_defs(files: list[str]) -> dict[str, str]:

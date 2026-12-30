@@ -250,10 +250,15 @@ class Sheet:
     Coordinates are xschem units (the default grid is 20, pins sit on it; 10 is fine for
     text). Instances are written in call order, which is the netlist order. group() is the one
     call that touches earlier records: it adds an attribute to its members, in place.
+
+    inst() and tap() return where the placed pins landed, read from the symbol file with the
+    rotation and flip applied. The symbols are found through `cache` (a geom.SymbolCache), or
+    without one through the project's xsch.ini.
     """
 
-    def __init__(self, header: str = HEADER):
+    def __init__(self, header: str = HEADER, cache=None):
         self.lines: list[str] = [header]
+        self.cache = cache
         self.n = 0  # counter for auto-named pins and labels
         self._inst: dict[str, tuple[int, str, str, dict[str, str]]] = {}  # name -> line index, symref, record head, attrs
         self._twice: set[str] = set()  # instance names used more than once
@@ -274,6 +279,39 @@ class Sheet:
         """Wires through consecutive points (orthogonal legs are the drawing rule)."""
         for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
             self.wire(x1, y1, x2, y2)
+
+    # buses --------------------------------------------------------------------------------
+    def bus(self, *pts: tuple[float, float], lab: str | None = None) -> None:
+        """Bus wires (drawn thick) through consecutive points. A wire is a bus because of the
+        name on it, so `lab` (T[7:0], 5*VSS) puts a wire label at the middle of the first leg;
+        without it the bus takes its name from a label or a bus pin elsewhere on it."""
+        legs = [(a, b) for a, b in zip(pts, pts[1:]) if a != b]
+        for (x1, y1), (x2, y2) in legs:
+            self.lines.append(f"N {_n(x1)} {_n(y1)} {_n(x2)} {_n(y2)} {{bus=true}}\n")
+        if lab and legs:
+            (x1, y1), (x2, y2) = legs[0]
+            self.lab(round((x1 + x2) / 20) * 10, round((y1 + y2) / 20) * 10, lab, rot=0 if y1 == y2 else 1, wire=True)
+
+    def tap(self, x: float, y: float, lab: str, rot: int = 0, flip: int = 0) -> "Pins":
+        """A bus tap with its bus end at the point: the tapped end carries the bus's name with
+        `lab` appended ("[4:0]", "[3]") and is where the slice is wired on. Returns both ends,
+        {"bus": (x, y), "tap": (x, y)}. A tap is a connector: neither end counts as a connection."""
+        self.n += 1
+        ends = self._pins("devices/bus_tap", x, y, rot, flip)
+        if not ends:
+            raise FileNotFoundError("devices/bus_tap was not found, so the tapped end is unknown: run in a project "
+                                    "with an xsch.ini, or give the Sheet a cache")
+        self.lines.append(f"C {{devices/bus_tap}} {_n(x)} {_n(y)} {rot} {flip} {{name=l{self.n}\nlab={lab}}}\n")
+        return ends
+
+    def noconn(self, x: float, y: float, width: int = 1, rot: int = 0) -> None:
+        """A no-connect on a pin or a wire end that is open on purpose, as wide as the net it
+        sits on: one bussed no-connect covers a bus (the instance is named l<n>[width-1:0]).
+        Its mark lies to the left of the point (rot 0), above it (1), to the right (2) or below
+        (3): point it away from the wire."""
+        self.n += 1
+        name = f"l{self.n}" + (f"[{width - 1}:0]" if width > 1 else "")
+        self.lines.append(f"C {{devices/noconn}} {_n(x)} {_n(y)} {rot} 0 {{name={name}}}\n")
 
     # pins and labels ----------------------------------------------------------------------
     def pin(self, kind: str, x: float, y: float, lab: str, flip: int = 0, rot: int = 0) -> None:
@@ -297,9 +335,14 @@ class Sheet:
 
     # instances ----------------------------------------------------------------------------
     def inst(self, symref: str, name: str, x: float, y: float, rot: int = 0, flip: int = 0,
-             attrs: dict[str, str] | None = None, **kw: str) -> None:
+             attrs: dict[str, str] | None = None, **kw: str) -> "Pins":
         """Place a symbol. symref is the library-qualified symbol name (e.g. sky130_fd_pr/nfet3_g5v0d10v5);
-        attributes come from attrs and/or keyword arguments, name first."""
+        attributes come from attrs and/or keyword arguments, name first. A name such as R[3:0]
+        places a bussed instance: four elements, each pin four times as wide.
+
+        Returns where the pins landed, {pin: (x, y)}, rotation and flip applied, so a wire starts
+        at `p["D"]` and not at a coordinate worked out by hand. It is empty when the symbol file
+        was not found."""
         a = {"name": name}
         a.update(attrs or {})
         a.update(kw)
@@ -308,6 +351,18 @@ class Sheet:
             self._twice.add(name)
         self._inst[name] = (len(self.lines), symref, head, a)
         self.lines.append(head + "{" + escape(format_attrs(a)) + "}\n")
+        return self._pins(symref, x, y, rot, flip)
+
+    def _pins(self, symref: str, x: float, y: float, rot: int, flip: int) -> "Pins":
+        from . import config, geom      # geom reads symbols through this module
+        if self.cache is None:
+            st = config.load()
+            self.cache = geom.SymbolCache(st.libs, config.read_defs(st.defs))
+        sym = self.cache.get(symref)
+        out = Pins(symref)
+        if sym is not None:
+            out.update({p.name: geom.place(p.x, p.y, x, y, rot, flip) for p in sym.pins})
+        return out
 
     def group(self, name: str, members: list[str], forced: list[str] | str) -> None:
         """Make an instance group: `members` (names of two or more instances already placed, all
@@ -376,6 +431,20 @@ class Sheet:
         with open(path, "w", encoding="utf-8") as f:
             f.write(self.dumps())
         return path
+
+
+class Pins(dict):
+    """{pin: (x, y)} of a placed instance. Asking for a pin it does not hold says why."""
+
+    def __init__(self, symref: str):
+        super().__init__()
+        self.symref = symref
+
+    def __missing__(self, pin):
+        if not self:
+            raise KeyError(f"the symbol {self.symref} was not found, so its pins are unknown (no xsch.ini here? "
+                           "give the Sheet a cache)")
+        raise KeyError(f"{self.symref} has no pin {pin!r}; pins: {' '.join(self)}")
 
 
 def _n(v: float) -> str:

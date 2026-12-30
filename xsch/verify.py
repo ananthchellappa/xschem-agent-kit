@@ -2,6 +2,8 @@
 
   netlist    xschem writes a deck, and its log has no IS MISSING and no SKIPPING
   autonets   no net is auto-named (netN), in the cell or in the sub-cells netlisted with it
+  erc        connectivity per bit, here and in the sub-cells: open bits, pin and net widths,
+             no-connects, bus taps, element names, empty sub-cells
   guard      with a reference deck: the same circuit under a one-to-one net renaming
   overlaps   estimated collisions; candidates to judge on the render, never a failure
   groups     the sheet's instance groups are in order
@@ -14,7 +16,7 @@ from __future__ import annotations
 
 import os
 
-from . import check, geom, groups, netlist, render, schfile
+from . import check, erc, geom, groups, netlist, render, schfile
 
 
 def _short(path: str) -> str:
@@ -24,7 +26,8 @@ def _short(path: str) -> str:
 
 def verify(sch: str, outdir: str, cache: geom.SymbolCache, rcfile: str | None = None, xschem: str | None = None,
            against: str | None = None, do_render: bool = True, zoom: tuple | None = None,
-           size: tuple[int, int] = (2560, 1400), display: str | None = None) -> tuple[list[str], int]:
+           size: tuple[int, int] = (2560, 1400), display: str | None = None,
+           external: list[str] = ()) -> tuple[list[str], int]:
     """(report lines, exit code: 0 pass, 1 a step failed, 2 no failure but symbols were missing)."""
     out: list[str] = []
     failed: list[str] = []
@@ -55,6 +58,8 @@ def verify(sch: str, outdir: str, cache: geom.SymbolCache, rcfile: str | None = 
                 step("guard", rep.equivalent, lines[0], lines[1:9])
             except OSError as e:
                 step("guard", False, str(e))
+    found = erc.check(sch, cache, deck, external)
+    step("erc", not found, "" if not found else f"{len(found)} finding(s)", found[:12])
     recs = schfile.load(sch)
     pairs = check.overlaps(recs, cache)
     if pairs:
@@ -76,7 +81,7 @@ def verify(sch: str, outdir: str, cache: geom.SymbolCache, rcfile: str | None = 
         except (RuntimeError, FileNotFoundError) as e:
             step("render", False, str(e).splitlines()[0])
     if cache.missing:
-        out.append("INCOMPLETE: symbols not found, so overlaps and groups were only partly checked: "
+        out.append("INCOMPLETE: symbols not found, so erc, overlaps and groups were only partly checked: "
                    + " ".join(sorted(cache.missing)))
     if failed:
         out.append("FAIL: " + ", ".join(failed))

@@ -1,6 +1,6 @@
 ---
 name: xschem-verify
-description: Verify an xschem schematic in one call - netlist, auto-named nets, equivalence with an earlier version (a redraw changed only the picture), text and wire collisions, instance groups, and a rendered PNG. Use after any edit to a .sch file, before committing a schematic, or when asked whether two schematics are the same circuit.
+description: Verify an xschem schematic in one call - netlist, auto-named nets, floating pins and bus widths, equivalence with an earlier version (a redraw changed only the picture), text and wire collisions, instance groups, and a rendered PNG. Use after any edit to a .sch file, before committing a schematic, or when asked whether two schematics are the same circuit.
 ---
 
 # Verify an xschem schematic
@@ -11,6 +11,7 @@ xsch verify cell.sch [--against before.spice] [--zoom x1 y1 x2 y2] [--no-render]
 ```
 netlist   ok    xsch_out/cell.spice, 25 device lines
 autonets  ok
+erc       ok
 guard     ok    EQUIVALENT: 25 element lines compared
             net renames (old -> new): net1->b1, net2->e1
 overlaps  2 to judge on the render
@@ -20,7 +21,7 @@ render    ok    xsch_out/cell.png
 PASS: now look at xsch_out/cell.png
 ```
 Exit 0 `PASS`; 1 `FAIL: <steps>`, with the reason under each failed step; 2 `INCOMPLETE`, a
-symbol the kit did not find, so overlaps and groups were only partly checked. Then look at the
+symbol the kit did not find, so erc, overlaps and groups were only partly checked. Then look at the
 PNG: the render is the judge of the overlap candidates and of the drawing.
 
 `xsch` is the kit's command line; the plugin puts it on PATH (`${CLAUDE_PLUGIN_ROOT}/bin/xsch`;
@@ -33,6 +34,7 @@ from a clone, `bin/xsch`). The xschem binary, rc file, libraries and output dire
 |---|---|---|
 | netlist | `xsch netlist cell.sch [-o DIR]` | prints the deck path; exit 1 if the log has `IS MISSING` or `SKIPPING` |
 | auto-named nets | `xsch autonets deck.spice [--subckts]` | `no auto-named nets` |
+| connectivity | `xsch erc cell.sch [--deck deck.spice]` | `no findings` (below) |
 | equivalence | `xsch guard before.spice after.spice` | `EQUIVALENT`, with the net renames listed |
 | collisions | `xsch overlaps cell.sch` | candidates listed; judge them on the render |
 | instance groups | `xsch groups cell.sch` | every group `ok`, or `no groups` (see the `xschem-groups` skill) |
@@ -41,6 +43,31 @@ from a clone, `bin/xsch`). The xschem binary, rc file, libraries and output dire
 
 `--against` needs the deck of the version before the change: `xsch netlist old.sch -o old`
 before editing, or from the previous commit.
+
+## What erc reports
+
+Connections are counted per bit, on the sheet and on the sub-cells under it (their lines start
+with the cell's name). Every line is a failure and names the instance and pin:
+
+- `outputs that drive nothing`, `an input that is not driven`, `the only connection of net X`,
+  `a pin of the cell that nothing in it is connected to`: a bit with one connection. Connect it,
+  fix the misspelt name, or cover it with a no-connect as wide as its net (`s.noconn(x, y, 3)`).
+- `5 bits on the 1-bit net LO`, `1 bit x 2 instances on the 4-bit net A[3:0]`: the net on a pin
+  has the pin's width. A bus pin on a rail takes `5*LO`; N bussed instances take W x N bits, or
+  W bits shared.
+- `a 1-bit no-connect on the 3-bit net T[7:5]; name it l3[2:0]`: do that.
+- `its bus end is on an unnamed net`, `its tapped end is on nothing`, `selects A[9:8], which the
+  bus A[7:0] does not have`: a tap's bus end sits on the named bus, the slice leaves its other end.
+- `RB[2] and RB2 are one name once the brackets are dropped`: rename one.
+- `adc: an empty body in the netlist`: a symbol with no schematic; the simulation would run
+  without the block. If its body is a Verilog-A file or a model the simulation supplies, name
+  the cell in the project's `xsch.ini` (`external = adc`).
+- `... in the netlist (not seen on the sheet)`: xschem's netlist has an open net that the kit's
+  reading of the sheet missed; look at that net.
+
+A tap is a connector, not a connection; a net under a no-connect needs no name; a net that an
+expression reads (`v(INP)` in a behavioural source) or a symbol takes from an attribute
+(`body=VDD`) is connected.
 
 ## How the guard judges
 

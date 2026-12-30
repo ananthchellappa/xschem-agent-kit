@@ -131,7 +131,7 @@ labels. Every label has a reason, and the reasons are few:
 | VSS / VDD | the pair's body pins | the pair's sources sit at the tail node, not on a rail |
 | IB (bias) | gates of a mirror spread along the rail, on 40-unit stubs | a gate bus would run the length of the sheet |
 | VDD / VSS | a well-box pin beyond the end of the rail | the rail ends at the last device |
-| trim bits, enables (T4..T0, EN, PD) | the switch gates they drive, on short stubs | control, not signal: a bus to every switch would bury the signal path |
+| trim bits, enables (T[4]..T[0], EN, PD) | the switch gates they drive, on short stubs | control, not signal: a bus to every switch would bury the signal path |
 | bias voltages (vbp, vbn) | cascode gates, on 40-unit stubs | the reader follows the signal, not the bias |
 | net names (d1, a1, tail, g8) | on the wires, in free space | for reading and probing, not for connectivity |
 
@@ -152,6 +152,33 @@ labels. Every label has a reason, and the reasons are few:
 - **Escaping.** A brace in a value, `\{vsup\}`, must be escaped in the `.sch` file or the
   netlister drops the whole instance with only a `SKIPPING` line to show for it. `Sheet` escapes
   for you.
+
+## Buses
+
+A multi-bit signal is one bus: one pin `T[4:0]` on the cell and on its symbol, and a bus wire
+where it is drawn, never a row of scalar pins `T4 ... T0`. Its bits reach their devices through
+a tap, or on a stub labelled with the bit, `T[3]`.
+
+- **One notation per sheet: the colon form.** `T[4:0]` is the bus, `T[3]` one bit of it.
+  xschem's two-dot form drops the brackets (`nb[57..1]` is `nb57 ... nb1`), so a sheet with
+  `nb1` beside `nb[57..1]` leaves the reader asking whether the two are connected. They are.
+- **The net on a pin has the pin's width.** A bus width mismatch is an error. A bus pin tied
+  to a rail takes a bundle of that rail, `5*VSS`. xschem netlists a 5-bit pin drawn straight
+  onto the net `VSS` the same way and says nothing; the bundle is what tells the reader that all
+  five bits were meant.
+- **No bit floats.** An output that drives nothing and an input that nothing drives are errors.
+  A bit left open on purpose carries a no-connect (`devices/noconn`) as wide as the net it sits
+  on: one bussed no-connect `l1[2:0]` covers three open bits, a scalar one on a bus covers
+  none.
+- **A tap is a connector, not a connection.** `devices/bus_tap` with `lab=[4:0]` gives its
+  tapped end the bus's name with that slice. Its bus end sits on the named bus and the slice is
+  wired on from the tapped end; a pin wired to the bus end is on the whole bus.
+- **Bussed instances.** `R[88:0]` is 89 elements, and a pin of it takes a net of 89 bits or
+  one net shared by all. The end units of a string are single instances, so that the cell's
+  pins are wired to a device. Names must not collide once expanded (`RB[3:0]` beside `RB2`).
+  A note beside each bussed instance gives the count.
+- Check: `xsch erc cell.sch`, a step of `xsch verify`, reports open bits, width mismatches,
+  no-connects of the wrong width, taps on an unnamed net and colliding names.
 
 ## What makes a mirror read as a mirror
 
@@ -276,4 +303,7 @@ right, the feedback drawn as a visible wire loop.
       EQUIVALENT, so the redraw changed only the picture. Instance order is preserved, because
       the simulator's numbers depend on it.
 - [ ] No auto-named net in the netlist (`xsch autonets deck.spice --subckts`).
+- [ ] A multi-bit signal is one bus pin on a drawn bus, in the colon form. No pin floats, every
+      pin sits on a net of its own width, and a bit open on purpose is under a no-connect of
+      that width (`xsch erc cell.sch` reports no findings).
 - [ ] Nominal simulation re-run; the numbers are identical to the last recorded ones.

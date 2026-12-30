@@ -56,10 +56,11 @@ root `python3 -m xsch` is the same thing. User-facing text (README, skills, CONV
 |---|---|---|
 | `init --xschem-claude DIR [--pdk NAME] [--lib NAME=DIR] [--dir D]` | an xschem-claude checkout | error if its binary or the workarea's registry is missing |
 | `run GEN.py [ARGS]` | | |
-| `verify SCH [--against OLD.spice] [--no-render] [--zoom x1 y1 x2 y2]` | xschem, `xvfb-run`, `.sym` files | 0 PASS, 1 FAIL, 2 INCOMPLETE |
+| `verify SCH [--against OLD.spice] [--no-render] [--zoom x1 y1 x2 y2] [--external CELL]` | xschem, `xvfb-run`, `.sym` files | 0 PASS, 1 FAIL, 2 INCOMPLETE |
 | `netlist SCH [-o OUTDIR]` | xschem | 1 if the log has `IS MISSING` or `SKIPPING`; error if no deck |
 | `guard OLD.spice NEW.spice` | | 0 EQUIVALENT, 1 DIFFERENT |
 | `autonets DECK.spice [--subckts]` | | 0 none, 1 found |
+| `erc SCH [--deck DECK.spice] [--external CELL]` | `.sym` files | 0 none, 1 findings, 2 incomplete |
 | `overlaps SCH` | `.sym` files | 0 none, 1 candidates, 2 incomplete |
 | `groups SCH` | `.sym` files | 0 none or all in order, 1 problems, 2 incomplete |
 | `pins SCH [--inst NAME]` | `.sym` files | |
@@ -68,23 +69,26 @@ root `python3 -m xsch` is the same thing. User-facing text (README, skills, CONV
 | `conventions [HEADING \| --all]` | `CONVENTIONS.md` beside the package | 2 no such section |
 
 - **Settings.** `xsch.ini` in the working directory or a parent (`$XSCH_CONFIG` names one
-  directly) gives `xschem`, `rcfile`, `defs`, `lib` and `outdir`; `xsch init` writes it together
+  directly) gives `xschem`, `rcfile`, `defs`, `lib`, `outdir` and `external` (cells whose empty
+  body in the netlist is accepted: a Verilog-A file or a model the simulation supplies);
+  `xsch init` writes it together
   with an `xschemrc` and a `library.defs`. An option (`--xschem`, `--rcfile`, `--defs`, `--lib`,
-  `-o`) wins over the environment (`$XSCHEM`, `$XSCH_LIBS`), which wins over the file. The file
+  `-o`, `--external`) wins over the environment (`$XSCHEM`, `$XSCH_LIBS`), which wins over the file. The file
   exists because shell variables do not survive between an agent's tool calls. The rc that
   `init` writes also sets the workarea's model directories (read from the workarea's launch rc,
   `config.workarea_paths`), because the netlist text of a bench's corner block names them; an rc
   written before that needs the line added, or the deck has a `?` where the `.lib` path belongs.
 - **Libraries are found twice, from the same registry.** xschem-claude reads `library.defs`
   files through `XSCHEM_LIBRARY_DEFS` in the rc (netlist, render). The kit's own reader reads the
-  same files, named by `defs` in `xsch.ini` or by `--defs` (overlaps, groups, pins, symbol,
+  same files, named by `defs` in `xsch.ini` or by `--defs` (erc, overlaps, groups, pins, symbol,
   verify). `--lib ROOT` is the older way and still works: the directory that contains the
   library directory, or the library itself.
-- `overlaps`, `groups` and `verify` print `INCOMPLETE` and exit 2 when a symbol was not found,
+- `erc`, `overlaps`, `groups` and `verify` print `INCOMPLETE` and exit 2 when a symbol was not found,
   which is no verdict; `pins` names the symbols in a last line.
 - A netlist run is clean when the log has no `IS MISSING` and no `SKIPPING` (an unescaped brace
   drops the instance). `netlist` and `verify` read the log.
-- `verify` does not fail on overlap candidates; the render judges them.
+- `verify` does not fail on overlap candidates; the render judges them. It does fail on an `erc`
+  finding: a floating bit, a width mismatch, a tap on nothing (DECISIONS.md #12 to #15).
 
 Verify the example with xschem-claude (`<xc>` is the checkout). `init` writes `examples/xsch.ini`
 and `examples/xschemrc`, which are gitignored like `xsch_out/` and `.scratch/`:
@@ -123,7 +127,10 @@ prints; the logic is in the modules, which build on each other in this order.
   and nothing can be moved afterwards, so a redraw's generator places instances in the old
   cell's order. `Sheet.inst` and `Sheet.text` escape braces; `Sheet.raw` and the `body` records
   of `write_sym` do not. `Sheet.group` is the one call that rewrites earlier records: it adds
-  `xgroups` to its members in place and moves nothing. The `xgroups` grammar (`GROUP_NAME`,
+  `xgroups` to its members in place and moves nothing. `Sheet.inst` returns the instance's
+  placed pins (`Pins`, read through a `SymbolCache` made from the settings on first use, empty
+  when the symbol is not found), so a generator wires to `pins["D"]`; `Sheet.bus`, `Sheet.tap`
+  and `Sheet.noconn` write a bus wire, a bus tap and a no-connect as wide as its net. The `xgroups` grammar (`GROUP_NAME`,
   `GROUP_OWN_KEYS`, parse and format) is here because the writer needs it. `Sheet.gnd` writes
   `lab=` on every ground symbol: xschem does not take the symbol's default, and a ground
   without it netlists as an auto-named global net.
@@ -144,7 +151,9 @@ prints; the logic is in the modules, which build on each other in this order.
   reverse net map, which is what catches a short or an open as a mapping conflict; each
   subcircuit body gets its own maps, port lists are compared literally, and all comparisons
   ignore case. The lines of a `.control` block are kept with the directives: a bench's simulator
-  commands are not elements.
+  commands are not elements. `read_deck` also keeps the nets xschem marks as under a no-connect
+  (`* noconn NET` comment lines); `auto_nets` leaves those out and takes `netN_K`, a bit of an
+  unnamed bus, as auto-named like `netN`.
 - **`check.py` composes the two.** `auto_named_nets` reads a `Deck`; `overlaps` reads `Rec`s and
   a `SymbolCache`. Which pairs count is decided in `overlaps()`: never wire against wire or
   body, never an instance's text against its own body, a wire against a text only when it
@@ -161,6 +170,19 @@ prints; the logic is in the modules, which build on each other in this order.
   port pins name nets and one name is one net. It agrees with xschem's netlist on all 62 device
   pins of `dabg_gm1`. `differences` compares a drawing with a description and names each net
   that is shorted, open, unnamed or misnamed.
+- **`bus.py` is bus notation as xschem-claude expands it** (`xschem expandlabel`): `expand`,
+  `width`, `base` and `compress`, the way back for reports. The colon form keeps the brackets,
+  the two-dot form drops them, a count repeats; what does not parse is one bit of that name.
+- **`erc.py` counts connections per bit.** `read` makes one `Level` from a sheet with
+  `connect`'s wire rules: nets from labels and ports, taps resolved to the slice they name (a
+  tap is a connector, neither end counts), a pin bit of bussed element k on net bit
+  `(k*W + j) mod` the net's width, and two kinds of quiet connection that count but are never
+  reported: a net the symbol's format takes from an attribute (a FET's `body=VDD`) and a net an
+  expression reads (`v(INP)`). `check` walks the sub-cells that have a schematic and, given
+  the deck, lets the deck's count decide for a named net, in both directions. A level with an
+  element letter outside `SURE_KINDS` is not compared with the deck, and a level with a symbol
+  not found gives no findings. An empty `.subckt` is a finding unless the cell is `external`. Every bus rule in it
+  was measured on xschem-claude (HANDOFF.md), so a change there is measured again, not argued.
 - **`place.py` is the placer** (`Cell`). The description is devices with their nets, in netlist
   order, and `columns()`. One drawing is made in this order, and each step only uses the ones
   before it: rows (`_rows`: p-type devices hang from the upper rail, the rest stand on the lower
@@ -202,7 +224,8 @@ prints; the logic is in the modules, which build on each other in this order.
   the file) into the name-to-directory map that `geom.resolve_symbol` tries first. `init_project`
   is the one place that knows a checkout's layout (`src/xschem`, `<pdk>/xschem_libs/library.defs`,
   and through `workarea_paths` the `set ::NAME [file join $_ws ...]` lines of `<pdk>/cadence_style_rc`).
-- **`verify.py` runs every check and writes the short report** the skills quote: one line per
+- **`verify.py` runs every check and writes the short report** the skills quote (netlist,
+  autonets, guard, erc, overlaps, groups, render): one line per
   step, details only under a step that found something, a last line `PASS`, `FAIL: <steps>` or
   nothing but the `INCOMPLETE` line. It exists to cost an agent one call and a few hundred
   characters; keep it that short.
@@ -226,15 +249,22 @@ prints; the logic is in the modules, which build on each other in this order.
 - The bench template's calls and zones are quoted in the docstring of `xsch/bench.py`,
   `skills/xschem-draw-bench/SKILL.md`, `README.md` (*Use*) and `examples/README.md`. The wording
   of its report and of its errors is asserted in the tests.
+- The connectivity rules and the wording of each finding are stated in the docstring of
+  `xsch/erc.py`, *Buses* in `CONVENTIONS.md` (and a line of its checklist), the README's
+  *Connectivity and buses* and `skills/xschem-verify/SKILL.md` (*What erc reports*); the wording
+  is asserted in the tests. The writer's bus calls are quoted in `skills/xschem-draw-cell/SKILL.md`
+  and that README section.
 - What a group is, and what is refused, is stated in `Sheet.group`, `xsch/groups.py`,
   `skills/xschem-groups/SKILL.md` and the README's *Instance groups*. `GROUP_OWN_KEYS` follows the
   premium build's `xschem groups excluded`.
 - The plugin is the repository root: `.claude-plugin/plugin.json` and `marketplace.json` (its
   plugin entry's name must equal the manifest's), `skills/`, and `bin/xsch`. Skill descriptions
-  are loaded into every session of every user (about 540 tokens in all); after touching a
+  are loaded into every session of every user (about 550 tokens in all); after touching a
   skill, read the cost from `claude --plugin-dir . plugin details xschem-agent-kit`. The wording
   of the `verify` report is quoted in `skills/xschem-verify/SKILL.md` and asserted in the tests.
-- The version is in `pyproject.toml`, `xsch/__init__.py` and `.claude-plugin/plugin.json`.
+- The version is in `pyproject.toml`, `xsch/__init__.py` and `.claude-plugin/plugin.json`. Raise it
+  with every push that users should receive: `claude plugin update` compares the number and
+  keeps the installed copy when it has not changed, whatever the repository holds.
 - `examples/lib/xk/dabg_gm1.{sch,sym}`, `miller_ota.{sch,sym}` and `tb_miller_ota.sch` are
   generator output; `dabg_sw4.{sch,sym}` is not generated. `examples/miller_ota/miller_ota.png`
   and `examples/tb_miller_ota/tb_miller_ota.png` are those sheets' renders: replace one when its

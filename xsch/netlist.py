@@ -19,7 +19,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field
 
-AUTO_NET = re.compile(r"^net\d+$")
+AUTO_NET = re.compile(r"^net\d+(_\d+)?$")      # net7, and net7_3 for a bit of an unnamed bus
 
 
 def find_xschem(explicit: str | None = None) -> str:
@@ -91,6 +91,7 @@ class Subckt:
     ports: list[str]
     elements: list[Element] = field(default_factory=list)
     directives: list[str] = field(default_factory=list)
+    noconn: list[str] = field(default_factory=list)     # nets under a no-connect ("* noconn NET" comments)
 
 
 @dataclass
@@ -99,6 +100,7 @@ class Deck:
     top: list[Element] = field(default_factory=list)
     directives: list[str] = field(default_factory=list)
     subckts: list[Subckt] = field(default_factory=list)
+    noconn: list[str] = field(default_factory=list)
 
     def subckt(self, name: str) -> Subckt | None:
         for s in self.subckts:
@@ -145,6 +147,8 @@ def read_deck(path: str) -> Deck:
     control = False
     for ln in lines:
         if ln.startswith("*"):
+            if ln.startswith("* noconn "):          # xschem-claude's no-connect symbol writes its net
+                (cur.noconn if cur else deck.noconn).append(ln.split()[2])
             continue
         low = ln.lower()
         if control or low.startswith(".control"):      # a bench's simulator commands: text, not elements
@@ -169,12 +173,15 @@ def read_deck(path: str) -> Deck:
     return deck
 
 
-def auto_nets(elements: list[Element]) -> list[str]:
-    """Auto-named nets (netN) among the element connections, in order of first appearance."""
+def auto_nets(elements: list[Element], noconn: list[str] = ()) -> list[str]:
+    """Auto-named nets (netN, and netN_K on an unnamed bus) among the element connections, in
+    order of first appearance. A net under a no-connect is left out: it is open on purpose and
+    needs no name."""
+    waived = {n.lstrip("#") for n in noconn}
     seen: list[str] = []
     for e in elements:
         for n in e.nets:
-            if AUTO_NET.match(n) and n not in seen:
+            if AUTO_NET.match(n) and n not in seen and n not in waived and n.rsplit("_", 1)[0] not in waived:
                 seen.append(n)
     return seen
 
