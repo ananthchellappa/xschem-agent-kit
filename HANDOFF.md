@@ -159,6 +159,19 @@ repository. Everything here was run on the seeding machine on 2026-12-19; nothin
   does not check that one sheet uses one bus notation. The rulings behind the rules reached this
   session second-hand; the owner confirmed them on 2026-12-29 and they are DECISIONS.md #12 to
   #15.
+- **Severity of the connectivity findings (2026-12-30).** A later ruling of the owner, relayed
+  by the session that draws with the kit: an error only for a width mismatch where things
+  connect, a warning for what floats. `erc.Finding` carries the class. `xsch erc` leads each
+  line with `error:` or `warning:` and exits 1 only on an error; `xsch verify` shows warnings
+  under an `erc ok` line and ends `PASS with N warning(s)`. Classed by this session:
+  a no-connect of another width, a tap of bits its bus does not have, colliding element names
+  and an empty sub-cell stay errors; every tap that connects nothing is a warning. Unchanged:
+  a pin with nothing drawn on it still fails, through `autonets`, because its net has no name.
+  Run again on the test sheets of 12-29 with xschem-claude: the two with unused, named outputs
+  pass with one warning; the width, no-connect and tap-slice faults fail as before; the sheet
+  with the load on a tap's bus end shows four warnings and fails only through `autonets`.
+  The owner confirmed the ruling, these classes and the unwired-pin behaviour on 2026-12-30:
+  DECISIONS.md #16 and the two design decisions under it.
 
 ## How the seeding machine verified
 

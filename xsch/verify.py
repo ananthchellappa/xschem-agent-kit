@@ -2,15 +2,17 @@
 
   netlist    xschem writes a deck, and its log has no IS MISSING and no SKIPPING
   autonets   no net is auto-named (netN), in the cell or in the sub-cells netlisted with it
-  erc        connectivity per bit, here and in the sub-cells: open bits, pin and net widths,
-             no-connects, bus taps, element names, empty sub-cells
+  erc        connectivity per bit, here and in the sub-cells. Errors fail: pin and net widths,
+             a no-connect of the wrong width, colliding element names, empty sub-cells.
+             Warnings are shown and do not: open bits, a bus tap that connects nothing
   guard      with a reference deck: the same circuit under a one-to-one net renaming
   overlaps   estimated collisions; candidates to judge on the render, never a failure
   groups     the sheet's instance groups are in order
   render     a PNG to look at
 
 The report is one line per step, details only where something was found, and a last line that
-says PASS, FAIL (which steps) or INCOMPLETE (symbols that were not found).
+says PASS (with the number of warnings, if any), FAIL (which steps) or INCOMPLETE (symbols that
+were not found).
 """
 from __future__ import annotations
 
@@ -58,8 +60,9 @@ def verify(sch: str, outdir: str, cache: geom.SymbolCache, rcfile: str | None = 
                 step("guard", rep.equivalent, lines[0], lines[1:9])
             except OSError as e:
                 step("guard", False, str(e))
-    found = erc.check(sch, cache, deck, external)
-    step("erc", not found, "" if not found else f"{len(found)} finding(s)", found[:12])
+    found = erc.check(sch, cache, deck, external)       # an error fails; what floats is a warning and is only shown
+    warned = len(found) - len(erc.errors(found))
+    step("erc", not erc.errors(found), erc.count(found), erc.lines(found)[:12])
     recs = schfile.load(sch)
     pairs = check.overlaps(recs, cache)
     if pairs:
@@ -88,5 +91,5 @@ def verify(sch: str, outdir: str, cache: geom.SymbolCache, rcfile: str | None = 
         return out, 1
     if cache.missing:
         return out, 2
-    out.append("PASS" + (f": now look at {_short(png)}" if png else ""))
+    out.append("PASS" + (f" with {warned} warning(s)" if warned else "") + (f": now look at {_short(png)}" if png else ""))
     return out, 0

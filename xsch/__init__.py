@@ -4,7 +4,7 @@ Modules
   place    Cell: a cell described as devices, nets and columns, placed, wired and checked
   bench    Bench: a testbench described as its netlist, drawn around the DUT and checked
   connect  the connectivity a sheet's wires and labels draw, read without xschem
-  erc      connectivity rules per bit: open bits, pin and net widths, no-connects, bus taps
+  erc      connectivity per bit: errors (pin and net widths, names) and warnings (what floats)
   bus      bus notation (T[7:0], 5*VSS, R[3:0]) expanded as xschem-claude expands it
   schfile  parse .sch/.sym text; Sheet (schematic writer: inst, bus, tap, noconn, group); write_sym
   geom     symbol geometry: pin positions and bounding boxes of placed instances, text extents
@@ -14,4 +14,4 @@ Modules
   render   render a sheet to PNG under Xvfb
   pdk      device helpers per PDK (sky130 today)
 """
-__version__ = "0.2.0"
+__version__ = "0.2.1"

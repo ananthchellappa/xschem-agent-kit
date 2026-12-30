@@ -6,7 +6,7 @@
   netlist  SCH [-o OUTDIR]                   headless netlist
   guard    OLD.spice NEW.spice               equivalence under a computed net mapping
   autonets DECK.spice [--subckts]            auto-named nets (netN) in a deck
-  erc      SCH [--deck DECK.spice] [--external CELL]   connectivity per bit: open bits, widths, no-connects, taps
+  erc      SCH [--deck DECK.spice] [--external CELL]   connectivity per bit: width errors, and warnings for what floats
   overlaps SCH                               estimated collisions on a sheet
   groups   SCH                               instance groups on a sheet, checked
   pins     SCH [--inst NAME]                 absolute pin coordinates of placed instances
@@ -19,9 +19,10 @@ xschem binary, the rc file, the library registry files, the output directory, an
 whose body the simulation supplies (external). Options override it: --xschem BIN, --rcfile RC,
 --defs FILE (repeatable), --lib ROOT (repeatable), -o, --external CELL (repeatable).
 
-Exit codes: 0 in order. 1 something was found: guard DIFFERENT, auto-named nets, an erc finding,
+Exit codes: 0 in order. 1 something was found: guard DIFFERENT, auto-named nets, an erc error,
 overlap candidates, a group problem, a netlist log with IS MISSING or SKIPPING, verify FAIL
-(overlap candidates alone do not fail verify: they are for the render to judge). 2 no verdict:
+(overlap candidates alone do not fail verify: they are for the render to judge; an erc warning,
+something left floating, is printed and fails neither erc nor verify). 2 no verdict:
 a symbol was not found, so its instances were not checked (erc, overlaps, groups, verify), or
 `symbol` did not find the symbol.
 """
@@ -137,11 +138,11 @@ def main(argv=None) -> int:
         return 1 if pairs else 0
     elif a.cmd == "erc":
         found = erc.check(a.sch, cache, netlist.read_deck(a.deck) if a.deck else None, external)
-        print("\n".join(found) if found else "no findings")
+        print("\n".join(erc.lines(found)) if found else "no findings")
         if cache.missing:     # their pins were left out, so a net may look open that is not
             print("INCOMPLETE: instances of these symbols were not read (add --lib or --defs):", " ".join(sorted(cache.missing)))
             return 2
-        return 1 if found else 0
+        return 1 if erc.errors(found) else 0       # warnings are printed and do not fail
     elif a.cmd == "groups":
         found, loose = groups.check_groups(schfile.load(a.sch), cache)
         print(groups.report(found, loose))

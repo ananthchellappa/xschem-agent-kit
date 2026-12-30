@@ -139,15 +139,27 @@ The same self-check applies: a terminal no wire reaches gets a label, and the re
 ## Connectivity and buses
 
 `xsch erc` (a step of `xsch verify`) counts connections per bit, on the sheet and on the
-sub-cells under it, and fails on: a bit with one connection (an output that drives nothing, an
-input that is not driven), unless a no-connect as wide as its net covers it; a pin whose width
-is not its net's (a bus pin on a rail is written `5*VSS`; N bussed instances take W x N bits or
-W shared); a no-connect of another width than its net; a bus tap on an unnamed net or on
-nothing; two elements with one name once bussed instances are expanded; a sub-cell that
-netlists with an empty body, unless `xsch.ini` names it as `external` (a Verilog-A model the
-simulation supplies). A net that a behavioural source's expression reads (`v(INP)`) or that a
-symbol takes from an attribute (`body=VDD`) counts as connected. The sheet is read by the kit;
-where xschem's netlist counts a named net differently, the netlist wins.
+sub-cells under it, and reports two classes of finding.
+
+- **Errors** fail the sheet: a pin whose width is not its net's (a bus pin on a rail is written
+  `5*VSS`; N bussed instances take W x N bits or W shared); a no-connect of another width than
+  its net; a bus tap of bits its bus does not have; two elements with one name once bussed
+  instances are expanded; a sub-cell that netlists with an empty body, unless `xsch.ini` names
+  it as `external` (a Verilog-A model the simulation supplies).
+- **Warnings** are printed and the sheet passes: a bit with one connection (an output that
+  drives nothing, an input that is not driven), and a bus tap that connects nothing. A
+  no-connect as wide as its net ends the warning for a bit that is open on purpose.
+
+```
+erc       ok    1 warning(s)
+            warning: xadc D[7:5]: outputs that drive nothing (net T[7:5])
+...
+PASS with 1 warning(s): now look at xsch_out/tb.png
+```
+`xsch erc` alone exits 1 on an error and 0 otherwise; each line starts with `error:` or
+`warning:`. A net that a behavioural source's expression reads (`v(INP)`) or that a symbol
+takes from an attribute (`body=VDD`) counts as connected. The sheet is read by the kit; where
+xschem's netlist counts a named net differently, the netlist wins.
 
 The writer draws buses: `s.bus((0, 0), (190, 0), lab="T[7:0]")`, `s.tap(190, 0, "[4:0]")` (it
 returns where both ends landed), `s.noconn(x, y, 3)`, and a bussed instance is a name,

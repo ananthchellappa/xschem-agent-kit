@@ -464,6 +464,16 @@ class ProjectTests(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 rc, out = _run("verify", "t.sch", "--no-render", "--against", deck)
                 self.assertIn("guard     ok    EQUIVALENT: 2 element lines compared", out)
+                # pins left open are warnings: shown under the erc step, counted on the last line, and the sheet passes
+                loose = _fets({"W": "2"}, {"W": "2"})
+                with open(os.path.join(d, "t.sch"), "w") as f:
+                    f.write(loose.dumps())
+                rc, out = _run("verify", "t.sch", "--no-render")
+                self.assertEqual(rc, 0)
+                self.assertIn("erc       ok    4 warning(s)\n            warning: M1 d: the only connection of an unnamed net\n", out)
+                self.assertEqual(out.splitlines()[-1], "PASS with 4 warning(s)")
+                with open(os.path.join(d, "t.sch"), "w") as f:
+                    f.write(good.dumps())
                 # an auto-named net, a symbol xschem did not find, a group edited apart: three failures, all named
                 with open(deck, "w") as f:
                     f.write("M1 d net3 s b nfet W=2\nM2 d net3 s b nfet W=3\n.end\n")
@@ -1019,6 +1029,11 @@ def _found(s, cache):
     return erc.read(schfile.parse(s.dumps()), cache).findings
 
 
+def _classes(found):
+    """E for each error and w for each warning, in the order reported."""
+    return "".join("w" if f.warning else "E" for f in found)
+
+
 class BusTests(unittest.TestCase):
     def test_expand_as_xschem_does(self):
         # each line is what `xschem expandlabel` of xschem-claude answers
@@ -1097,6 +1112,26 @@ class ErcTests(unittest.TestCase):
         _front(s)
         self.assertEqual(_found(s, self.cache), ["xadc D[7:0]: outputs that drive nothing (an unnamed net)"])
 
+    def test_what_floats_is_a_warning_and_does_not_fail(self):
+        s = self.sheet()
+        self.tapped(s)
+        path = s.write(os.path.join(self.d, "top.sch"))
+        found = erc.check(path, self.cache)
+        self.assertEqual((_classes(found), erc.errors(found), erc.count(found)), ("w", [], "1 warning(s)"))
+        self.assertEqual(erc.lines(found), ["warning: xadc D[7:5]: outputs that drive nothing (net T[7:5])"])
+        self.assertEqual(_run("erc", path, "--lib", self.d),
+                         (0, "warning: xadc D[7:5]: outputs that drive nothing (net T[7:5])\n"))
+        s = self.sheet()                    # a width that does not fit comes first, and fails
+        self.tapped(s)
+        s.lab(*s.inst("lib/load5", "xmore", 300, 200)["T[4:0]"], "U[7:0]")
+        path = s.write(os.path.join(self.d, "top.sch"))
+        found = erc.check(path, self.cache)
+        self.assertEqual((_classes(found), erc.count(found)), ("Eww", "1 error(s), 2 warning(s)"))
+        rc, out = _run("erc", path, "--lib", self.d)
+        self.assertEqual((rc, out.splitlines()[0]), (1, "error: xmore T[4:0]: 5 bits on the 8-bit net U[7:0]"))
+        self.assertEqual([ln.split(":")[0] for ln in out.splitlines()], ["error", "warning", "warning"])
+        self.assertEqual(erc.count([]), "")
+
     def test_a_no_connect_of_the_net_width_waives(self):
         for width, want in ((3, []), (1, ["l6: a 1-bit no-connect on the 3-bit net T[7:5]; name it l6[2:0]"])):
             s = self.sheet()
@@ -1104,6 +1139,7 @@ class ErcTests(unittest.TestCase):
             s.bus(s.tap(120, 0, "[7:5]")["tap"], (130, -50))
             s.noconn(130, -50, width)
             self.assertEqual(_found(s, self.cache), want)
+            self.assertEqual(_classes(_found(s, self.cache)), "E" * len(want))
         for width, want in ((8, []), (1, ["l3: a 1-bit no-connect on an unnamed net 8 bits wide; name it l3[7:0]"])):
             s = self.sheet()                # straight on the pin, no name
             _front(s)
@@ -1124,6 +1160,7 @@ class ErcTests(unittest.TestCase):
                 s.path(v["p"], (0, -100), pin)
                 s.lab(100, -100, "LO", wire=True)
             self.assertEqual(_found(s, self.cache), want)
+            self.assertEqual(_classes(_found(s, self.cache)), "E" * len(want))
 
     def test_bussed_instances(self):
         s = self.sheet()
@@ -1140,6 +1177,7 @@ class ErcTests(unittest.TestCase):
         self.assertEqual(_found(s, self.cache), ["xc T[4:0]: 5 bits on the 7-bit net H[6:0]",
                                                  "xa[1:0] T[4:0]: inputs that are not driven (net B[9:0])",
                                                  "xc T[4:0]: inputs that are not driven (net H[6:2])"])
+        self.assertEqual(_classes(_found(s, self.cache)), "Eww")
 
     def test_taps_are_connectors(self):
         s = self.sheet()                    # the bus stops short; the load is wired to the tap's bus end
@@ -1150,6 +1188,7 @@ class ErcTests(unittest.TestCase):
         self.assertEqual(_found(s, self.cache), ["xadc D[7:0]: outputs that drive nothing (net T[7:0])",
                                                  "xload T[4:0]: inputs that are not driven (an unnamed net)",
                                                  "l4: its bus end is on an unnamed net", "l4: its tapped end is on nothing"])
+        self.assertEqual(_classes(_found(s, self.cache)), "wwww")
         s = self.sheet()
         s.bus((0, 0), (300, 0), lab="A[7:0]")
         s.lab(*s.inst("devices/res", "R1", 0, 30)["M"], "X")      # A[7:0] and X are in use elsewhere on the sheet
@@ -1158,9 +1197,10 @@ class ErcTests(unittest.TestCase):
             if lab != "[0]":
                 s.bus(t["tap"], (x + 10, -60))
         got = _found(s, self.cache)
-        for want in ("l3: selects A[9:8], which the bus A[7:0] does not have", "l4: its tapped net A[2:1] connects nothing",
-                     "l5: its tapped end is on nothing"):
+        for want, warning in (("l3: selects A[9:8], which the bus A[7:0] does not have", False),
+                              ("l4: its tapped net A[2:1] connects nothing", True), ("l5: its tapped end is on nothing", True)):
             self.assertIn(want, got)
+            self.assertEqual(got[got.index(want)].warning, warning, want)
         # the forms of a tap's label: a slice and digits append to the bus's base name, anything else is a name
         s = self.sheet()
         s.bus((0, 0), (300, 0), lab="A[7:0]")
@@ -1181,6 +1221,7 @@ class ErcTests(unittest.TestCase):
         s.pin("ipin", -200, 200, "VDD")
         self.assertEqual(_found(s, self.cache), ["M1 G: an input that is not driven (an unnamed net)",
                                                  "EN: a pin of the cell that nothing in it is connected to"])
+        self.assertEqual(_classes(_found(s, self.cache)), "ww")
         s = self.sheet()
         for x, name in ((0, "RB[3:0]"), (100, "RB2"), (200, "RT[3..2]"), (300, "RT3")):
             r = s.inst("devices/res", name, x, 0)
@@ -1188,6 +1229,7 @@ class ErcTests(unittest.TestCase):
             s.lab(*r["P"], "S")
         self.assertEqual(_found(s, self.cache), ["RB[2] and RB2 are one name once the brackets are dropped",
                                                  "two elements are named RT3"])
+        self.assertEqual(_classes(_found(s, self.cache)), "EE")
 
     def test_sub_cells_the_deck_and_the_command(self):
         s = self.sheet()                    # load5 itself: four resistors on a five-bit pin
@@ -1205,15 +1247,17 @@ class ErcTests(unittest.TestCase):
         sub = ["load5: R[3:0] P: 1 bit x 4 instances on the 5-bit net T[4:0]",
                "load5: T[0]: a pin of the cell that nothing in it is connected to"]
         self.assertEqual(erc.check(path, self.cache), sub)
-        # the deck adds the sub-cell with an empty body, and a one-connection net the sheet does not show
+        self.assertEqual(_classes(erc.check(path, self.cache)), "Ew")
+        # the deck adds the sub-cell with an empty body (an error), and a one-connection net the sheet does not show
         deck = _deck("xadc CODE T[7] T[6] T[5] T[4] T[3] T[2] T[1] T[0] conv\nxload T[4] T[3] T[2] T[1] T[0] load5\n"
                      "VCODE CODE 0 13\nR9 STRAY 0 1k\n* noconn T[7:5]\n.subckt conv VIN D[7] D[6]\n.ends\n"
                      ".subckt load5 T[4] T[3] T[2] T[1] T[0]\nR[3] T[4] 0 1\nR[2] T[3] 0 1\nR[1] T[2] 0 1\nR[0] T[1] 0 1\n.ends\n")
-        self.assertEqual(erc.check(path, self.cache, deck),
-                         sub + ["conv: an empty body in the netlist (a symbol with no schematic behind it)",
-                                "R9: the only connection of net STRAY in the netlist (not seen on the sheet)"])
+        found = erc.check(path, self.cache, deck)
+        self.assertEqual(found, [sub[0], "conv: an empty body in the netlist (a symbol with no schematic behind it)",
+                                 sub[1], "R9: the only connection of net STRAY in the netlist (not seen on the sheet)"])
+        self.assertEqual(_classes(found), "EEww")
         rc, out = _run("erc", path, "--lib", self.d)
-        self.assertEqual((rc, out), (1, "\n".join(sub) + "\n"))
+        self.assertEqual((rc, out), (1, f"error: {sub[0]}\nwarning: {sub[1]}\n"))
         os.remove(os.path.join(self.d, "lib", "load5.sch"))
         self.assertEqual(_run("erc", path, "--lib", self.d), (0, "no findings\n"))
         os.remove(os.path.join(self.d, "lib", "conv.sym"))                 # a symbol that is not found: no verdict

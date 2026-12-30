@@ -60,7 +60,7 @@ root `python3 -m xsch` is the same thing. User-facing text (README, skills, CONV
 | `netlist SCH [-o OUTDIR]` | xschem | 1 if the log has `IS MISSING` or `SKIPPING`; error if no deck |
 | `guard OLD.spice NEW.spice` | | 0 EQUIVALENT, 1 DIFFERENT |
 | `autonets DECK.spice [--subckts]` | | 0 none, 1 found |
-| `erc SCH [--deck DECK.spice] [--external CELL]` | `.sym` files | 0 none, 1 findings, 2 incomplete |
+| `erc SCH [--deck DECK.spice] [--external CELL]` | `.sym` files | 0 none or warnings only, 1 an error, 2 incomplete |
 | `overlaps SCH` | `.sym` files | 0 none, 1 candidates, 2 incomplete |
 | `groups SCH` | `.sym` files | 0 none or all in order, 1 problems, 2 incomplete |
 | `pins SCH [--inst NAME]` | `.sym` files | |
@@ -87,8 +87,12 @@ root `python3 -m xsch` is the same thing. User-facing text (README, skills, CONV
   which is no verdict; `pins` names the symbols in a last line.
 - A netlist run is clean when the log has no `IS MISSING` and no `SKIPPING` (an unescaped brace
   drops the instance). `netlist` and `verify` read the log.
-- `verify` does not fail on overlap candidates; the render judges them. It does fail on an `erc`
-  finding: a floating bit, a width mismatch, a tap on nothing (DECISIONS.md #12 to #15).
+- `verify` does not fail on overlap candidates; the render judges them. Of the `erc` findings
+  an error fails it (a width mismatch, a no-connect of the wrong width, a tap of bits its bus
+  lacks, colliding names, an empty sub-cell) and a warning does not (what floats: an open bit,
+  a tap that connects nothing); warnings are printed under the `erc` step and counted on the
+  last line, `PASS with N warning(s)` (DECISIONS.md #12 to #16). A pin with nothing drawn on it
+  still fails, through `autonets`: its net has no name.
 
 Verify the example with xschem-claude (`<xc>` is the checkout). `init` writes `examples/xsch.ini`
 and `examples/xschemrc`, which are gitignored like `xsch_out/` and `.scratch/`:
@@ -179,7 +183,10 @@ prints; the logic is in the modules, which build on each other in this order.
   `(k*W + j) mod` the net's width, and two kinds of quiet connection that count but are never
   reported: a net the symbol's format takes from an attribute (a FET's `body=VDD`) and a net an
   expression reads (`v(INP)`). `check` walks the sub-cells that have a schematic and, given
-  the deck, lets the deck's count decide for a named net, in both directions. A level with an
+  the deck, lets the deck's count decide for a named net, in both directions. It returns
+  `Finding`s, errors first: a `str` with `.warning`, so the class survives the sub-cell prefix
+  and a new rule chooses its class where it is written (a plain line in `Level.items` is an
+  error, an `Open` or a `Finding(text, True)` a warning). A level with an
   element letter outside `SURE_KINDS` is not compared with the deck, and a level with a symbol
   not found gives no findings. An empty `.subckt` is a finding unless the cell is `external`. Every bus rule in it
   was measured on xschem-claude (HANDOFF.md), so a change there is measured again, not argued.
@@ -226,7 +233,8 @@ prints; the logic is in the modules, which build on each other in this order.
   and through `workarea_paths` the `set ::NAME [file join $_ws ...]` lines of `<pdk>/cadence_style_rc`).
 - **`verify.py` runs every check and writes the short report** the skills quote (netlist,
   autonets, guard, erc, overlaps, groups, render): one line per
-  step, details only under a step that found something, a last line `PASS`, `FAIL: <steps>` or
+  step, details only under a step that found something, a last line `PASS` (with the number of
+  `erc` warnings, if any), `FAIL: <steps>` or
   nothing but the `INCOMPLETE` line. It exists to cost an agent one call and a few hundred
   characters; keep it that short.
 - **`render.py`** runs xschem under `xvfb-run` with a Tcl `--command` script (load, zoom, print png).
@@ -249,7 +257,7 @@ prints; the logic is in the modules, which build on each other in this order.
 - The bench template's calls and zones are quoted in the docstring of `xsch/bench.py`,
   `skills/xschem-draw-bench/SKILL.md`, `README.md` (*Use*) and `examples/README.md`. The wording
   of its report and of its errors is asserted in the tests.
-- The connectivity rules and the wording of each finding are stated in the docstring of
+- The connectivity rules, the class of each finding (error or warning) and its wording are stated in the docstring of
   `xsch/erc.py`, *Buses* in `CONVENTIONS.md` (and a line of its checklist), the README's
   *Connectivity and buses* and `skills/xschem-verify/SKILL.md` (*What erc reports*); the wording
   is asserted in the tests. The writer's bus calls are quoted in `skills/xschem-draw-cell/SKILL.md`

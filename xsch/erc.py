@@ -1,22 +1,27 @@
 """Connectivity rules, counted per bit, on a sheet and on the sub-cells drawn under it.
 
-What fails:
+Errors: the netlist is not what the drawing says, and `xsch verify` fails.
 
-  open bit        a bit with exactly one connection: an output that drives nothing, an input that
-                  is not driven, or the only connection of its net. Waived only by a no-connect
-                  (devices/noconn) as wide as the net it sits on.
   width           a pin whose width is not its net's. A pin W bits wide on N bussed instances
                   takes a net of W x N bits, or of W bits shared by all; a bus pin on a rail is
-                  written 5*VSS.
+                  written 5*VSS. Two labels of different widths on one net.
   no-connect      a no-connect of another width than its net.
-  tap             a bus tap is a connector, not a connection: neither end counts. A tap whose bus
-                  end is on nothing or on an unnamed net, whose tapped end is on nothing, or
-                  whose slice the bus does not have, fails.
+  tap             a tap whose slice the bus does not have.
   names           two elements with one name once bussed instances are expanded; names that
                   differ only by brackets (RB[2] beside RB2) count as one.
   empty sub-cell  a subcircuit with an empty body in the deck (a symbol with no schematic),
                   unless the project names the cell as external (xsch.ini: its body is a
                   Verilog-A file or a model the simulation supplies).
+
+Warnings: something floats. It is always reported, and the sheet still passes.
+
+  open bit        a bit with exactly one connection: an output that drives nothing, an input that
+                  is not driven, the only connection of its net, a pin of the cell that nothing
+                  in it uses. Silenced only by a no-connect (devices/noconn) as wide as the net
+                  it sits on.
+  tap             a bus tap is a connector, not a connection: neither end counts. A tap whose bus
+                  end is on nothing or on an unnamed net, whose tapped end is on nothing, or
+                  whose tapped net connects nothing.
 
 The sheet is read here, without xschem (xsch.connect's rules for wires, plus buses as
 xsch.bus expands them: a pin bit of element k takes net bit (k*W + j) mod the net's width, which
@@ -26,8 +31,8 @@ source's value) count as connections of that net, never as findings of their own
 
 With the deck xschem wrote, the deck's count wins for a named net: an open bit the deck shows
 with two connections is dropped, and a net the deck shows with one connection that this reading
-neither reported nor waived is reported from the deck. A floating bit cannot pass, and a
-connection this reading cannot see cannot fail a sheet.
+neither reported nor waived is reported from the deck. A floating bit cannot go unreported, and
+a connection this reading cannot see cannot put a line in the report.
 """
 from __future__ import annotations
 
@@ -55,6 +60,33 @@ def reads(text: str) -> list[str]:
             if n and not re.search(r"[.@{}$\\'\"]", n) and n not in out:
                 out.append(n)
     return out
+
+
+class Finding(str):
+    """One line of the report. A warning is something left floating: it is printed and the
+    sheet passes. Anything else is an error."""
+    warning: bool = False
+
+    def __new__(cls, text: str, warning: bool = False):
+        f = super().__new__(cls, text)
+        f.warning = warning
+        return f
+
+
+def errors(found: list[Finding]) -> list[Finding]:
+    return [f for f in found if not f.warning]
+
+
+def count(found: list[Finding]) -> str:
+    """'1 error(s), 2 warning(s)', either part left out when there is none of it."""
+    e = len(errors(found))
+    parts = ([f"{e} error(s)"] if e else []) + ([f"{len(found) - e} warning(s)"] if len(found) > e else [])
+    return ", ".join(parts)
+
+
+def lines(found: list[Finding]) -> list[str]:
+    """The findings as the reports print them, each led by its class."""
+    return [("warning: " if f.warning else "error: ") + f for f in found]
 
 
 @dataclass
@@ -96,7 +128,7 @@ class Open:
 
 @dataclass
 class Level:
-    items: list = field(default_factory=list)         # findings in order: a line, or an Open
+    items: list = field(default_factory=list)         # findings in order: a line (an error), a Finding, or an Open
     reported: set[str] = field(default_factory=set)   # named bits reported with one connection
     waived: set[str] = field(default_factory=set)     # named bits under a no-connect, right width or not
     ports: list[str] = field(default_factory=list)    # the bits of the cell's own pins
@@ -104,13 +136,15 @@ class Level:
     subcells: list[tuple[str, str]] = field(default_factory=list)   # (cell, symbol file) of the sub-cells placed
     missing: set[str] = field(default_factory=set)
 
-    def text(self, connected: frozenset = frozenset()) -> list[str]:
-        """The findings as lines; `connected` names the nets known to have more connections."""
-        out = [x.text(connected) if isinstance(x, Open) else x for x in self.items]
+    def text(self, connected: frozenset = frozenset()) -> list[Finding]:
+        """The findings as lines; `connected` names the nets known to have more connections.
+        An open bit is a warning, and so is a line added as one; a plain line is an error."""
+        out = [Finding(x.text(connected) or "", True) if isinstance(x, Open) else
+               x if isinstance(x, Finding) else Finding(x) for x in self.items]
         return [x for x in out if x]
 
     @property
-    def findings(self) -> list[str]:
+    def findings(self) -> list[Finding]:
         return self.text()
 
 
@@ -282,7 +316,7 @@ def read(recs: list[schfile.Rec], cache: geom.SymbolCache) -> Level:
                 is_global.add(root)
                 lv.globals.add(n)
 
-    # no-connects: one as wide as its net waives every bit of it; another width is a finding
+    # no-connects: one as wide as its net waives every bit of it; another width is an error
     waived: set = set()
     for name, pt in noconns:
         g = group(pt)
@@ -295,7 +329,7 @@ def read(recs: list[schfile.Rec], cache: geom.SymbolCache) -> Level:
             fix = bus.base(name) + (f"[{len(nb) - 1}:0]" if len(nb) > 1 else "")
             lv.items.append(f"{name}: a {bus.width(name)}-bit no-connect on {on}; name it {fix}")
 
-    # open bits: one connection, no no-connect, not a global net; one line per pin and kind
+    # open bits (warnings): one connection, no no-connect, not a global net; one line per pin and kind
     name_of: dict[object, str] = {}
     for g, bl in bits.items():
         for b in bl:
@@ -310,23 +344,23 @@ def read(recs: list[schfile.Rec], cache: geom.SymbolCache) -> Level:
                 lv.reported.add(name_of[root])
     lv.items += opens.values()
 
-    # taps
+    # taps: one that connects nothing is a warning, one that names bits the bus lacks an error
     for name, lab, b, t in taps:
         if b is None or t is None:
             continue
         if not held[group(b)]:
-            lv.items.append(f"{name}: its bus end is on nothing")
+            lv.items.append(Finding(f"{name}: its bus end is on nothing", True))
         elif name not in tapped:
-            lv.items.append(f"{name}: its bus end is on an unnamed net")
+            lv.items.append(Finding(f"{name}: its bus end is on an unnamed net", True))
         elif lab.startswith("["):
             of, got = tapped[name]
             lack = [n for n in bus.expand(got) if n not in bus.expand(of)]
             if lack:
                 lv.items.append(f"{name}: selects {bus.compress(lack)}, which the bus {of} does not have")
         if not held[group(t)]:
-            lv.items.append(f"{name}: its tapped end is on nothing")
+            lv.items.append(Finding(f"{name}: its tapped end is on nothing", True))
         elif name in tapped and not any(conns.get(alias.find(("b", n))) for n in bus.expand(tapped[name][1])):
-            lv.items.append(f"{name}: its tapped net {tapped[name][1]} connects nothing")
+            lv.items.append(Finding(f"{name}: its tapped net {tapped[name][1]} connects nothing", True))
 
     # element names after expansion
     seen: dict[str, str] = {}
@@ -365,9 +399,9 @@ def veriloga_of(sym_path: str) -> str | None:
     return next((c for c in cands if os.path.isfile(c)), None)
 
 
-def check(sch: str, cache: geom.SymbolCache, deck: netlist.Deck | None = None, external: list[str] = ()) -> list[str]:
-    """The findings of a sheet and of every sub-cell drawn under it, one line each; a sub-cell's
-    are prefixed with its name. With the deck xschem wrote for the sheet, also the empty
+def check(sch: str, cache: geom.SymbolCache, deck: netlist.Deck | None = None, external: list[str] = ()) -> list[Finding]:
+    """The findings of a sheet and of every sub-cell drawn under it, one line each, errors first;
+    a sub-cell's are prefixed with its name. With the deck xschem wrote for the sheet, also the empty
     subcircuits (those named in `external` aside) and any one-connection net this reading missed. A sheet with a symbol that was
     not found gives no findings: its pins are unknown, so its nets would only look open."""
     levels: dict[str, Level] = {}
@@ -391,11 +425,11 @@ def check(sch: str, cache: geom.SymbolCache, deck: netlist.Deck | None = None, e
                 low = {k.lower(): k for k in counts[name]}
                 for e in elements:              # a net an expression reads is connected there too
                     counts[name].update(low[r.lower()] for r in reads(e.line) if r.lower() in low)
-    out: list[str] = []
+    out: list[Finding] = []
     for name, lv in levels.items():
         if not lv.missing:
             more = frozenset(n for n, c in counts.get(name, {}).items() if c > 1)
-            out += [(f"{name}: " if name != top else "") + f for f in lv.text(more)]
+            out += [Finding((f"{name}: " if name != top else "") + f, f.warning) for f in lv.text(more)]
     if deck is not None:
         syms = {cell.lower(): sym for lv in levels.values() for cell, sym in lv.subcells}
         accepted = {x.lower() for x in external}
@@ -403,10 +437,10 @@ def check(sch: str, cache: geom.SymbolCache, deck: netlist.Deck | None = None, e
             if s.elements or s.directives or s.name.lower() in accepted:
                 continue
             if veriloga_of(syms.get(s.name.lower(), "")):
-                out.append(f"{s.name}: an empty body in the netlist: no schematic, and its Verilog-A file is not in this "
-                           "deck (if the simulation supplies the body, name the cell under external in xsch.ini)")
+                out.append(Finding(f"{s.name}: an empty body in the netlist: no schematic, and its Verilog-A file is not in "
+                                   "this deck (if the simulation supplies the body, name the cell under external in xsch.ini)"))
             else:
-                out.append(f"{s.name}: an empty body in the netlist (a symbol with no schematic behind it)")
+                out.append(Finding(f"{s.name}: an empty body in the netlist (a symbol with no schematic behind it)"))
         glob = {"0"} | {t.lower() for d in deck.directives if d.lower().startswith(".global") for t in d.split()[1:]}
         for name, elements in [(top, deck.top)] + [(s.name, s.elements) for s in deck.subckts]:
             lv = levels.get(name)
@@ -414,7 +448,7 @@ def check(sch: str, cache: geom.SymbolCache, deck: netlist.Deck | None = None, e
             for n, c in counts.get(name, {}).items():
                 if c == 1 and n in first and not netlist.AUTO_NET.match(n) and n.lower() not in glob \
                         and n not in lv.globals and n not in lv.reported and n not in lv.waived:
-                    out.append((f"{name}: " if name != top else "") +
-                               f"{first[n]}: the only connection of net {n} in the netlist (not seen on the sheet)")
-    return out
+                    out.append(Finding((f"{name}: " if name != top else "") +
+                                       f"{first[n]}: the only connection of net {n} in the netlist (not seen on the sheet)", True))
+    return sorted(out, key=lambda f: f.warning)       # errors first, each class in the order found
 

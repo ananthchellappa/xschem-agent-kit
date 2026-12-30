@@ -166,10 +166,11 @@ a tap, or on a stub labelled with the bit, `T[3]`.
   to a rail takes a bundle of that rail, `5*VSS`. xschem netlists a 5-bit pin drawn straight
   onto the net `VSS` the same way and says nothing; the bundle is what tells the reader that all
   five bits were meant.
-- **No bit floats.** An output that drives nothing and an input that nothing drives are errors.
-  A bit left open on purpose carries a no-connect (`devices/noconn`) as wide as the net it sits
-  on: one bussed no-connect `l1[2:0]` covers three open bits, a scalar one on a bus covers
-  none.
+- **Nothing floats unseen.** An output that drives nothing and an input that nothing drives are
+  reported as warnings: the sheet passes, and the designer is told. A bit left open on purpose
+  carries a no-connect (`devices/noconn`) as wide as the net it sits on, which ends the
+  warning: one bussed no-connect `l1[2:0]` covers three open bits. A scalar one on a bus is a
+  width mismatch.
 - **A tap is a connector, not a connection.** `devices/bus_tap` with `lab=[4:0]` gives its
   tapped end the bus's name with that slice. Its bus end sits on the named bus and the slice is
   wired on from the tapped end; a pin wired to the bus end is on the whole bus.
@@ -177,8 +178,9 @@ a tap, or on a stub labelled with the bit, `T[3]`.
   one net shared by all. The end units of a string are single instances, so that the cell's
   pins are wired to a device. Names must not collide once expanded (`RB[3:0]` beside `RB2`).
   A note beside each bussed instance gives the count.
-- Check: `xsch erc cell.sch`, a step of `xsch verify`, reports open bits, width mismatches,
-  no-connects of the wrong width, taps on an unnamed net and colliding names.
+- Check: `xsch erc cell.sch`, a step of `xsch verify`. Errors, which fail the sheet: a width
+  mismatch, a no-connect of the wrong width, a tap of bits its bus does not have, colliding
+  names. Warnings, which do not: an open bit, a tap that connects nothing.
 
 ## What makes a mirror read as a mirror
 
@@ -303,7 +305,8 @@ right, the feedback drawn as a visible wire loop.
       EQUIVALENT, so the redraw changed only the picture. Instance order is preserved, because
       the simulator's numbers depend on it.
 - [ ] No auto-named net in the netlist (`xsch autonets deck.spice --subckts`).
-- [ ] A multi-bit signal is one bus pin on a drawn bus, in the colon form. No pin floats, every
-      pin sits on a net of its own width, and a bit open on purpose is under a no-connect of
-      that width (`xsch erc cell.sch` reports no findings).
+- [ ] A multi-bit signal is one bus pin on a drawn bus, in the colon form, and every pin sits
+      on a net of its own width (`xsch erc cell.sch` reports no error). Each warning it prints
+      is a pin that floats: it is connected, put under a no-connect of its net's width because
+      it is open on purpose, or told to the designer.
 - [ ] Nominal simulation re-run; the numbers are identical to the last recorded ones.
