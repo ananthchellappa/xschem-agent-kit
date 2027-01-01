@@ -5,9 +5,12 @@ Symbol geometry of the open_pdks sky130_fd_pr symbols, rot 0 flip 0, for orienta
   nfet3_*: D (20,-30) G (-20,0) S (20,30)       pfet3_*: S (20,-30) G (-20,0) D (20,30)
   flip 1 mirrors x (gate on the right); rot 3 turns a vertical device into a horizontal switch
   res_*_0p69: P (0,-30) M (0,30) B (-20,0)      cap_mim_m3_1: c0 (0,-30) c1 (0,30)
+  res_generic_m1..m5: P (0,-30) M (0,30)        (a metal resistor: two leads, W and L)
   npn_05v5: c (20,-30) b (-20,0) e (20,30) s (20,0)
 """
 from __future__ import annotations
+
+import re
 
 from ..schfile import Sheet
 
@@ -51,6 +54,17 @@ def fet(s: Sheet, name: str, kind: str, x: float, y: float, W, L, body: str,
     return s.inst(f"{lib}/{FET_MODELS[kind][0]}", name, x, y, rot, flip, fet_attrs(kind, W, L, body, mult))
 
 
+METAL_RES = re.compile(r"res_generic_(m[1-5]|l1)")
+
+
+def res_metal(s: Sheet, name: str, x: float, y: float, W, L, layer: str = "m1", flip: int = 0, rot: int = 0,
+              lib: str = LIB):
+    """A metal resistor (res_generic_m1 ... m5, l1): two leads, W and L in um. It is what breaks
+    a loop inside a design cell, because it can exist in the layout as well."""
+    model = f"res_generic_{layer}"
+    return s.inst(f"{lib}/{model}", name, x, y, rot, flip, {"W": str(W), "L": str(L), "model": model, "mult": "1"})
+
+
 def res(s: Sheet, name: str, x: float, y: float, L, ns: int = 1, width: str = "0p69",
         kind: str = "xhigh_po", flip: int = 0, rot: int = 0, lib: str = LIB) -> None:
     """A fixed-width poly resistor (res_xhigh_po_0p69 etc.); L in um; ns = series count where the
@@ -69,11 +83,13 @@ def cap_mim(s: Sheet, name: str, x: float, y: float, W, L, MF: int = 1, flip: in
 
 
 def npn(s: Sheet, name: str, x: float, y: float, m: int = 1, flip: int = 0,
-        substrate: str | None = "VSS", model: str = "npn_05v5_W1p00L1p00", lib: str = LIB) -> None:
-    """npn_05v5 with its substrate pin labelled (the pin sits on the device axis at (20,0))."""
-    return s.inst(f"{lib}/npn_05v5", name, x, y, 0, flip, {"model": model, "m": str(m), "spiceprefix": "X"})
+        substrate: str | None = "VSS", model: str = "npn_05v5_W1p00L1p00", lib: str = LIB):
+    """npn_05v5 with its substrate pin labelled (the pin sits on the device axis at (20,0)).
+    Returns the placed pins, like Sheet.inst."""
+    pins = s.inst(f"{lib}/npn_05v5", name, x, y, 0, flip, {"model": model, "m": str(m), "spiceprefix": "X"})
     if substrate:
         s.lab(x - 20 if flip else x + 20, y, substrate, flip=0 if flip else 1)
+    return pins
 
 
 CORNER = LIB + "/corner"      # the model corner block of a bench: Bench.corner("tt")
@@ -114,6 +130,11 @@ def device(kind: str, nets: list[str], par: dict[str, str], vdd: str, vss: str, 
                     leads=("emitter", "collector"), ctl="base", hang=True)
     if kind == "res":
         model = par.pop("model", "res_xhigh_po_0p69")
+        if METAL_RES.fullmatch(model):      # metal or local interconnect: two leads, W and L, no body
+            if "W" not in par or "L" not in par or len(nets) > 2:
+                raise ValueError(f"{model} takes the nets p m and needs W= and L=")
+            attrs = {"W": str(par.pop("W")), "L": str(par.pop("L")), "model": model, "mult": str(par.pop("mult", 1)), **par}
+            return dict(symref=f"{lib}/{model}", nets={"P": nets[0], "M": nets[1]}, attrs=attrs, leads=("P", "M"))
         if "L" not in par:
             raise ValueError("kind res needs L=")
         attrs = {"L": str(par.pop("L")), "model": model, "spiceprefix": "X", "mult": str(par.pop("mult", 1)), **par}

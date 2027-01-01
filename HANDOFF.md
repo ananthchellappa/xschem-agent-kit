@@ -172,6 +172,45 @@ repository. Everything here was run on the seeding machine on 2026-12-19; nothin
   with the load on a tap's bus end shows four warnings and fails only through `autonets`.
   The owner confirmed the ruling, these classes and the unwired-pin behaviour on 2026-12-30:
   DECISIONS.md #16 and the two design decisions under it.
+- **Simulation hooks (2026-12-30, DECISIONS.md #17).** The owner's rule, given after a session
+  that draws with the kit had put 0 V meters into two design cells: nothing in a design cell
+  that is there to measure, a loop break is a PDK metal resistor, an offset source is
+  permitted, a bench may hold anything. It is in CONVENTIONS.md (*Device conventions*, the
+  bench's meter bullet, the checklist) and in the draw-cell, draw-bench and groups skills.
+  New for it: kind `res` with `model=res_generic_m1` (to `m5`, `l1`) is a two-lead metal
+  resistor, and `sky130.res_metal` for a generator by coordinates. Checked on xschem-claude
+  with a five-transistor amplifier whose feedback input goes through such a resistor: PASS, and
+  the deck line is `RBRK INN fb sky130_fd_pr__res_generic_m1 W=1 L=1`. Looked at both ways:
+  in a column of its own it draws cleanly; left out of the columns it lies in the gate's line
+  and the model name, one of the symbol's four text lines, overprints the port label above
+  (`verify` lists it as an overlap candidate). The skill says to give it a column; the placer
+  does not yet make room for a lying device's texts.
+  Measured on the ngspice of the seeding machine (an enhanced build; `echo $probe_version`
+  prints 1), on the bench example: `.probe I(x1:VDD)` gives `x1:vdd#branch`, equal to
+  `i(vdut)`; `.probe I(x1.xmn1:d)` gives a transistor's drain current one level down; a probe
+  of a name that does not exist is dropped with one log line and exit 0. A stock ngspice was
+  not tested, and whether the kit may rely on that build is not ruled; the bench skill states
+  the condition. Operating-point annotation, which is why the bench keeps its meter: after
+  `xschem annotate_op <raw>` xschem-claude resolves the meter's current text (`xschem translate
+  VDUT @spice_get_current` gives 51.28u), and with `set ::annot_show 1` before the print (it
+  is 0 in a headless run) the value is drawn at the meter in the PNG: looked at, 51.28u
+  between `VDUT` and its value. Built on that: the bench example, the template's docstring and
+  the skill write the operating point (`write <bench>.raw` after `op`), the simulator is run
+  beside the deck, and `xsch render SCH --annotate [RAW]` prints the sheet with it
+  (`<outdir>/<cell>_op.png`; it refuses a missing file and one that gives no operating point).
+  `examples/tb_miller_ota/tb_miller_ota_op.png` is that render. The stored plain render was
+  replaced, since the simulator block gained a line; the three ngspice numbers are unchanged.
+- **A regression of 0.2.0, found and fixed on 2026-12-30.** When the PDK helpers began to
+  return the placed pins, `sky130.npn` got its `return` in front of the line that labels the
+  substrate pin, so 0.2.0 and 0.2.1 left that pin open in any sheet drawn by coordinates with
+  the helper (`verify` failed it as an auto-named net; the placer does not use the helper).
+  It showed when `dabg_gm1` was regenerated and was no longer the stored file. Two tests now
+  hold it: the helper writes the label, and the `dabg_gm1` generator, which needs neither
+  xschem nor symbol files, reproduces `examples/lib/xk/dabg_gm1.sch` byte for byte.
+  Not built, suggested by the same session: an `erc` finding for a 0 V source or an ammeter in
+  a sheet that has pins; a bench call that writes the probe card, returns the vector name and
+  checks the path against the netlist; a guard option that reads a 0 V source as a wire, so
+  that taking a meter out of a cell reports as equivalent but for the meters.
 
 ## How the seeding machine verified
 

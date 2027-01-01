@@ -496,6 +496,15 @@ class ProjectTests(unittest.TestCase):
                 self.assertIn("INCOMPLETE", out)
                 self.assertNotIn("PASS", out)
 
+    def test_render_annotate_needs_a_raw_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
+            with _cwd(d), _env(XSCH_CONFIG=None, XSCHEM=None):
+                with self.assertRaisesRegex(FileNotFoundError, r"no raw file .*xsch_out/t\.raw: a bench writes one"):
+                    _run("render", "t.sch", "--annotate")              # the default: beside the deck
+                with self.assertRaisesRegex(FileNotFoundError, r"no raw file .*/else\.raw"):
+                    _run("render", "t.sch", "--annotate", "else.raw")
+
     def test_run_symbol_and_conventions(self):
         with tempfile.TemporaryDirectory() as d:
             d = os.path.realpath(d)
@@ -714,6 +723,43 @@ class PlaceTests(unittest.TestCase):
                 x1, y1, x2, y2 = w.coords
                 self.assertFalse(min(x1, x2) < box.xy[0] + 20 and max(x1, x2) > box.xy[0] - 20
                                  and min(y1, y2) < box.xy[1] + 30 and max(y1, y2) > box.xy[1] - 30, w.coords)
+
+    def test_the_npn_helper_labels_its_substrate_and_returns_the_pins(self):
+        from xsch.pdk import sky130
+        s = schfile.Sheet(cache=geom.SymbolCache([]))
+        pins = sky130.npn(s, "Q1", 300, 0)
+        self.assertEqual(pins, {})                                   # no symbol library here: no pins, no error
+        self.assertIn("C {sky130_fd_pr/npn_05v5} 300 0 0 0 {name=Q1", s.dumps())
+        self.assertIn("C {devices/lab_pin} 320 0 0 1 {name=l1\nsig_type=std_logic\nlab=VSS}", s.dumps())
+        s = schfile.Sheet(cache=geom.SymbolCache([]))
+        sky130.npn(s, "Q1", 300, 0, substrate=None)
+        self.assertNotIn("lab_pin", s.dumps())
+
+    def test_the_coordinate_example_regenerates_byte_for_byte(self):
+        # the one example whose generator needs neither xschem nor symbol files
+        import importlib.util
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "examples")
+        spec = importlib.util.spec_from_file_location("gen_dabg_gm1", os.path.join(root, "dabg_gm1", "gen_dabg_gm1.py"))
+        gen = importlib.util.module_from_spec(spec)
+        with tempfile.TemporaryDirectory() as d, _cwd(d), _env(XSCH_CONFIG=None):
+            spec.loader.exec_module(gen)
+            got = gen.build().dumps()
+        with open(os.path.join(root, "lib", "xk", "dabg_gm1.sch"), encoding="utf-8") as f:
+            self.assertEqual(got, f.read())
+
+    def test_a_metal_resistor_is_a_two_lead_res(self):
+        from xsch.pdk import sky130
+        d = sky130.device("res", ["fb", "INN"], {"model": "res_generic_m1", "W": "1", "L": "2"}, "VDD", "VSS")
+        self.assertEqual((d["symref"], d["nets"], d["leads"]), ("sky130_fd_pr/res_generic_m1", {"P": "fb", "M": "INN"}, ("P", "M")))
+        self.assertEqual(d["attrs"], {"W": "1", "L": "2", "model": "res_generic_m1", "mult": "1"})
+        for nets, par in ((["a", "b", "VSS"], {"model": "res_generic_m3", "W": "1", "L": "1"}), (["a", "b"], {"model": "res_generic_m3", "L": "1"})):
+            with self.assertRaisesRegex(ValueError, "takes the nets p m and needs W= and L="):
+                sky130.device("res", nets, par, "VDD", "VSS")
+        poly = sky130.device("res", ["a", "b"], {"L": "4"}, "VDD", "VSS")       # the poly resistor keeps its body pin
+        self.assertEqual(poly["nets"], {"P": "a", "M": "b", "B": "VSS"})
+        s = schfile.Sheet(cache=geom.SymbolCache([]))
+        sky130.res_metal(s, "RBRK", 0, 0, 1, 2, layer="m2")
+        self.assertIn("C {sky130_fd_pr/res_generic_m2} 0 0 0 0 {name=RBRK", s.dumps())
 
     def test_a_description_that_cannot_be_placed_says_why(self):
         with tempfile.TemporaryDirectory() as d:

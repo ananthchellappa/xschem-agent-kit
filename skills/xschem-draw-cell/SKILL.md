@@ -44,7 +44,8 @@ Run it with `xsch run gen_cell.py`. The report says what was wired, what goes by
 why, and which legs lack a current.
 
 - **Kinds** (sky130): `n p n18 p18 nvt` take `d g s [b]`, `npn` `c b e [sub]`, `pnp` `c b e`,
-  `res` `p m [b]`, `cap` `c0 c1`; `V I R C` are the ideal elements (`value=`). A two-lead
+  `res` `p m [b]` (`model=res_generic_m1 W= L=` is a metal resistor, two leads), `cap` `c0 c1`;
+  `V I R C` are the ideal elements (`value=`). A two-lead
   kind names its upper net first. Anything else: `c.dev(name, symref, {pin: net}, attrs)`; a
   sub-cell: `c.block(name, symref, {pin: net})`, which takes a column of its own.
 - **Decided for you**: rows (p-type hang from VDD, the rest stand on VSS, each one row beyond
@@ -63,6 +64,12 @@ why, and which legs lack a current.
   order can turn it back into a wire; a label left on a signal needs a reason you accept.
 - A redraw: write the devices in the old cell's order with the old names; `c.write` keeps an
   existing `.sym`.
+- **Nothing in a design cell to measure with**: no 0 V source, no ammeter. A current inside
+  the cell is read from the bench (the draw-bench skill). A loop that stability analysis opens
+  is broken with a PDK metal resistor (`RBRK res fb INN model=res_generic_m1 W=1 L=1`, in a
+  column of its own: lying in a gate's line, its four lines of text run into what is above). A
+  source that injects an offset is permitted. On a redraw keep what is there, since the
+  netlist must stay equivalent, and tell the designer about a meter.
 
 The placer checks its own drawing: wires and labels are read back and compared with the
 description, and a net that fails is redrawn with labels. `xsch verify` is still the verdict.

@@ -36,6 +36,7 @@ only_toplevel=false
 value=".control
 save all
 op
+write tb_miller_ota.raw
 print v(out) v(inp) i(vdut)
 tran 2n 3u
 meas tran v_end find v(out) at=2.9u

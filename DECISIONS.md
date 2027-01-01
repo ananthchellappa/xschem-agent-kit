@@ -1,7 +1,7 @@
 # Decisions
 
 Rulings by the repository owner that shaped this kit (2026-12-19; #12 to #15 were given while a
-trimmed reference with a trim bus was drawn with the kit, and confirmed on 2026-12-29; #16 on
+trimmed reference with a trim bus was drawn with the kit, and confirmed on 2026-12-29; #16 and #17 on
 2026-12-30).
 
 | # | question | ruling |
@@ -22,6 +22,7 @@ trimmed reference with a trim bus was drawn with the kit, and confirmed on 2026-
 | 14 | a no-connect on a bus | one bussed no-connect covers the bus when its width is the bus's; one of another width is a width mismatch |
 | 15 | a set of like signals | is a bus: a trim word is one pin `T[4:0]` and one bus wire, not pins `T0`, `T1`, ... |
 | 16 | severity of a connectivity finding | "error only for mismatched bus widths when things connect and warning for floating". An error fails `xsch verify`; a warning is printed and the sheet passes. 0.2.0 failed on both |
+| 17 | simulation hooks | "we don't want simulation hook clutter aimed at measurement" inside the design: no 0 V source or ammeter to read a current. Inside the design a loop is broken with a metal resistor of the PDK (any), because it can also exist in the layout. Injecting offsets is permitted. In a testbench anything is fine (a 0 V source, a current probe); the bench keeps the meter on the DUT's supply pin, which also lets the DUT's operating-point current be annotated on the bench sheet |
 
 Design decisions taken while seeding the kit:
 

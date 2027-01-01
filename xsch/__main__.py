@@ -11,7 +11,9 @@
   groups   SCH                               instance groups on a sheet, checked
   pins     SCH [--inst NAME]                 absolute pin coordinates of placed instances
   symbol   LIB/CELL [--raw]                  type, pins, box and template defaults of a symbol
-  render   SCH [-o PNG] [--zoom x1 y1 x2 y2] [--size W H] [--display :N]
+  render   SCH [-o PNG] [--zoom x1 y1 x2 y2] [--size W H] [--display :N] [--annotate [RAW]]
+                                             --annotate shows the operating point of RAW on the sheet
+                                             (default <outdir>/<cell>.raw; the PNG is then <cell>_op.png)
   conventions [HEADING | --all]              the drawing rules: the section list, one section, or all
 
 Settings come from xsch.ini in the working directory or a parent (`xsch init` writes one): the
@@ -74,6 +76,7 @@ def main(argv=None) -> int:
     p = sub.add_parser("render", parents=[run_opt]); p.add_argument("sch"); p.add_argument("-o", "--png")
     p.add_argument("--zoom", nargs=4, type=float)
     p.add_argument("--display"); p.add_argument("--size", nargs=2, type=int, default=(2560, 1400))
+    p.add_argument("--annotate", nargs="?", const="", metavar="RAW")
 
     p = sub.add_parser("conventions"); p.add_argument("heading", nargs="?"); p.add_argument("--all", action="store_true")
 
@@ -177,8 +180,11 @@ def main(argv=None) -> int:
         # defaults: a calculated one (an expression) is shown by name only
         print("template: " + " ".join(f"{k}={v}" if len(v) <= 24 else f"{k}=<expr>" for k, v in s.template.items()))
     elif a.cmd == "render":
-        png = a.png or os.path.join(cfg.outdir, os.path.splitext(os.path.basename(a.sch))[0] + ".png")
-        print(render.render(a.sch, png, rcfile, xschem, tuple(a.size), tuple(a.zoom) if a.zoom else None, a.display))
+        cell = os.path.splitext(os.path.basename(a.sch))[0]
+        raw = None if a.annotate is None else (a.annotate or os.path.join(cfg.outdir, cell + ".raw"))
+        png = a.png or os.path.join(cfg.outdir, cell + ("_op.png" if raw else ".png"))    # the plain render is kept
+        print(render.render(a.sch, png, rcfile, xschem, tuple(a.size), tuple(a.zoom) if a.zoom else None, a.display,
+                            annotate=raw))
     return 0
 
 

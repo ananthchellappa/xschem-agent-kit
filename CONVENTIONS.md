@@ -100,6 +100,14 @@ single parameter.
 - The follower hangs from the VDD rail above its sink; OUT is the horizontal wire from its source
   to the right edge, and the sink, the well box and the OUT port all sit on it.
 
+**What a design cell holds for simulation**
+- Nothing that is there to measure: no 0 V source and no ammeter in a branch. It has no
+  counterpart in the layout and splits one node into two names. A current inside the cell is
+  read from the bench, as the current into a terminal.
+- A loop that stability analysis opens is broken with a metal resistor of the PDK, any of
+  them: it can exist in the layout as well.
+- A source that injects an offset is permitted.
+
 ## Leg currents on the sheet
 
 Every leg of an analog cell carries its typical bias current as a text on the sheet, so a reader
@@ -263,7 +271,9 @@ right, the feedback drawn as a visible wire loop.
   labels on the sheet.
 - **A 0 V source in series with the DUT's supply pin** so its current is measured apart from the
   bench's own (the bias source hangs from the bench side). It is oriented so the DUT current
-  reads positive, and it has a fixed name the measurements can refer to.
+  reads positive, it has a fixed name the measurements can refer to, and it is where the DUT's
+  current shows when the operating point is annotated on the sheet. In a bench anything that
+  measures is fine, a 0 V source or a current probe; the rule against them is for design cells.
 - **Every bench wire carries a name.** The wire from that source to the DUT's supply pin is
   `VDD_DUT`, the bias-pin wire is `IB` (the DUT pin's name), and bench-internal nodes are named
   for their function (`VCM`, `VIN`, `FB`, `INN`). On a vertical wire use a lab_pin at a point
@@ -273,6 +283,8 @@ right, the feedback drawn as a visible wire loop.
 - **Parameterised values** `{vsup}`, `{cl}`, `{iload}` so the same sheet serves every corner and
   sweep from the simulator's parameter set; a pulsed source carries its offset inside the pulse
   levels, because a `dc` value is ignored in transient when a `pulse(...)` is present.
+- **The simulator block writes the operating point** to a raw file (`write <bench>.raw` after
+  `op`), so that it can be annotated on the sheet.
 - **Collisions are solved by moving the device**, never by moving a label onto a wire: when a
   source's value text hits a label, the DUT and the supply column move apart.
 
@@ -305,6 +317,8 @@ right, the feedback drawn as a visible wire loop.
       EQUIVALENT, so the redraw changed only the picture. Instance order is preserved, because
       the simulator's numbers depend on it.
 - [ ] No auto-named net in the netlist (`xsch autonets deck.spice --subckts`).
+- [ ] A design cell holds nothing that is there to measure (no 0 V source, no ammeter), and a
+      loop break in it is a PDK metal resistor.
 - [ ] A multi-bit signal is one bus pin on a drawn bus, in the colon form, and every pin sits
       on a net of its own width (`xsch erc cell.sch` reports no error). Each warning it prints
       is a pin that floats: it is connected, put under a no-connect of its net's width because

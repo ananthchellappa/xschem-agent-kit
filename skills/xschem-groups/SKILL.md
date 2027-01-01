@@ -46,7 +46,8 @@ between two gates that are otherwise one net, a 0 V source as an ammeter in a br
 recognition, read as a wire a two-pin voltage source of 0 V that has neither side on ground,
 and one of any value with a gate (base) of the same symbol on each side; then apply the table.
 Confirm it is a test source (zero in normal use), never make it a member, and tell the
-designer the group was found through it.
+designer the group was found through it. An offset source is permitted in a cell; a meter is
+not: never draw one, and on a redraw keep the one that is there and report it.
 
 Property names are the symbol's own, case included: sky130 `W L nf mult`, IHP SG13G2
 `w l ng m`, GF180 `W L nf m`, the generic `devices` FETs `w l m`. Read them from the symbol:

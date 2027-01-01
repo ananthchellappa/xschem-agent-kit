@@ -41,7 +41,7 @@ from a clone, `bin/xsch`). The xschem binary, rc file, libraries and output dire
 | equivalence | `xsch guard before.spice after.spice` | `EQUIVALENT`, with the net renames listed |
 | collisions | `xsch overlaps cell.sch` | candidates listed; judge them on the render |
 | instance groups | `xsch groups cell.sch` | every group `ok`, or `no groups` (see the `xschem-groups` skill) |
-| render | `xsch render cell.sch [-o PNG] [--zoom x1 y1 x2 y2]` | a PNG you then look at |
+| render | `xsch render cell.sch [-o PNG] [--zoom x1 y1 x2 y2] [--annotate]` | a PNG you then look at; `--annotate` shows the operating point of `xsch_out/cell.raw` |
 | geometry | `xsch symbol LIB/CELL`, `xsch pins cell.sch [--inst NAME]` | pin coordinates for wiring |
 
 `--against` needs the deck of the version before the change: `xsch netlist old.sch -o old`

@@ -3,7 +3,9 @@
 to the bench template (xsch.bench) instead of drawn by coordinates.
 
     cd examples && ../bin/xsch run tb_miller_ota/gen_tb_miller_ota.py
-    ../bin/xsch verify lib/xk/tb_miller_ota.sch       # then: ngspice -b xsch_out/tb_miller_ota.spice
+    ../bin/xsch verify lib/xk/tb_miller_ota.sch
+    (cd xsch_out && ngspice -b tb_miller_ota.spice)   # the simulator runs beside the deck
+    ../bin/xsch render lib/xk/tb_miller_ota.sch --annotate    # the operating point on the sheet
 
 Writes lib/xk/tb_miller_ota.sch. The description is the bench's netlist: the DUT with the net on
 each pin, then the elements in netlist order. The template puts each element where the bench
@@ -38,6 +40,7 @@ b.code("SIM", """
 .control
 save all
 op
+write tb_miller_ota.raw
 print v(out) v(inp) i(vdut)
 tran 2n 3u
 meas tran v_end find v(out) at=2.9u

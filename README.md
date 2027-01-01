@@ -125,7 +125,7 @@ b.devices("""
 """)
 b.params(vsup=5, vcm=2.5, vstep=0.1, ib="5u", cl="2p")
 b.corner("tt")
-b.code("SIM", ".control\nsave all\nop\nprint v(out) i(vdut)\n.endc")
+b.code("SIM", ".control\nsave all\nop\nwrite tb_ota.raw\nprint v(out) i(vdut)\n.endc")
 print(b.write("lib/mylib"))
 ```
 
@@ -135,6 +135,11 @@ it is in series with, bias sources under their pins or in a row below, the stimu
 input lines, the load at the right, and whatever joins an output to an input as a loop around
 the bottom. Ground is a ground symbol under each lead; every other net is wired and named once.
 The same self-check applies: a terminal no wire reaches gets a label, and the report says which.
+
+The simulator runs beside the deck, `cd xsch_out && ngspice -b tb_ota.spice`, so `write
+tb_ota.raw` leaves the operating point there. `xsch render lib/mylib/tb_ota.sch --annotate`
+then prints the sheet with it (`xsch_out/tb_ota_op.png`): the DUT's current at the meter, the
+current of every other source beside it.
 
 ## Connectivity and buses
 

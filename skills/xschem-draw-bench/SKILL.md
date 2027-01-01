@@ -31,7 +31,7 @@ b.devices("""
 """)
 b.params(vsup=5, vcm=2.5, vstep=0.1, ib="5u", cl="2p", iload=0)    # .param lines, shown on the sheet
 b.corner("tt")                                                # the PDK's model block
-b.code("SIM", ".control\nsave all\nop\nprint v(out) i(vdut)\n.endc")
+b.code("SIM", ".control\nsave all\nop\nwrite tb_ota.raw\nprint v(out) i(vdut)\n.endc")
 print(b.write("lib/mylib"))
 ```
 
@@ -73,6 +73,14 @@ meter's name, a filter element in series in the supply.
   on the bench side so the DUT's current reads positive, `savecurrent=true`. The bias source
   hangs from the bench side, so the meter reads the DUT alone. `savecurrent` writes
   `.save i(vdut)`, which makes ngspice save nothing else: start the control block with `save all`.
+  The meter belongs to the bench: it is where the DUT's current shows when the operating point
+  is annotated on the sheet, and a bench may hold any measuring element. For that, the control
+  block has `write <bench>.raw` right after `op`, and the simulator runs in `xsch_out`.
+- **A current inside the DUT** is read from the bench, with nothing added to the cell. On an
+  ngspice with terminal probes (`echo $probe_version` in a control block prints a number), the
+  line `.probe I(x1.xmn1:d)` in a code block gives the vector `x1.xmn1:d#branch`, the current
+  into that terminal; a PDK FET is the X instance with terminals `d g s b`, a sub-cell's are its
+  pins (`I(x1:VDD)`). A misspelt name is dropped with one line in the log: check the vector.
 - **Names for function.** `VDD_DUT` on the meter's wire, `IB` on the bias-pin wire, `VCM`,
   `VIN`, `FB`, `INN` for bench-internal nodes. A net is named by what you call it in the lines.
 - **Parameterised values** (`{vsup}`, `{cl}`) with `b.params`, so one sheet serves every corner
@@ -88,7 +96,8 @@ meter's name, a filter element in series in the supply.
 ```
 xsch verify lib/mylib/tb_ota.sch                              # netlist, auto-named nets, collisions, render
 xsch verify lib/mylib/tb_ota.sch --against old/tb_ota.spice   # a redraw: guard EQUIVALENT, only names changed
-ngspice -b xsch_out/tb_ota.spice                              # the deck runs as netlisted
+(cd xsch_out && ngspice -b tb_ota.spice)                      # the deck runs as netlisted, beside itself
+xsch render lib/mylib/tb_ota.sch --annotate                   # xsch_out/tb_ota_op.png: the operating point on the sheet
 ```
 
 Look at the render before calling it done. A collision is solved by changing the description

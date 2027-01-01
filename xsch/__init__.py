@@ -14,4 +14,4 @@ Modules
   render   render a sheet to PNG under Xvfb
   pdk      device helpers per PDK (sky130 today)
 """
-__version__ = "0.2.1"
+__version__ = "0.2.2"

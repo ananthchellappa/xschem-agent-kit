@@ -11,7 +11,7 @@
         ILOAD I OUT 0        value={iload}
     ''')
     b.params(vsup=5, vcm=2.5, ib="5u", cl="2p", iload=0)
-    b.code("SIM", ".control\\nop\\n.endc")
+    b.code("SIM", ".control\\nsave all\\nop\\nwrite tb_ota.raw\\n.endc")   # the raw file: for Op Annotate
     print(b.write("lib/mylib"))
 
 The DUT stands in the middle as its symbol is drawn, and where an element goes follows from what

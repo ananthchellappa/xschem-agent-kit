@@ -33,6 +33,7 @@ name per net, ground symbols, and the check that the drawing is the circuit desc
 | `tb_miller_ota/gen_tb_miller_ota.py` | the description: `xsch run tb_miller_ota/gen_tb_miller_ota.py` |
 | `lib/xk/tb_miller_ota.sch` | what it writes (a bench has no symbol) |
 | `tb_miller_ota/tb_miller_ota.png` | the render, with its own frame: `xsch render lib/xk/tb_miller_ota.sch --zoom -750 -395 1110 335 --size 2560 1006` (the whole-sheet frame cuts the end of the longest simulator line) |
+| `tb_miller_ota/tb_miller_ota_op.png` | the same sheet with the operating point on it: after the simulation, the same command with `--annotate` |
 
 What to look for on the render: the DUT in the middle; `VSUP` and `IB` in a row at the left
 under the `VDD` wire; the 0 V meter `VDUT` standing on the DUT's supply pin, the wire between
@@ -41,9 +42,12 @@ the feedback as one wire from `OUT` around the bottom into `INN`; `CL` and `ILOA
 on the output; a ground symbol under every lead that goes to ground; the parameters, the corner
 and the commands at the right. No net goes by label.
 
-The netlist runs as written: `ngspice -b xsch_out/tb_miller_ota.spice` after `xsch verify`
-prints the operating point (`v(out)` 2.500 V on a 2.5 V input, 51 uA through the meter) and the
-100 mV step (`v_end` 2.600 V).
+The netlist runs as written: `(cd xsch_out && ngspice -b tb_miller_ota.spice)` after
+`xsch verify` prints the operating point (`v(out)` 2.500 V on a 2.5 V input, 51 uA through the
+meter) and the 100 mV step (`v_end` 2.600 V). The simulator runs beside the deck, so the
+bench's `write tb_miller_ota.raw` leaves the operating point there, and
+`xsch render lib/xk/tb_miller_ota.sch --annotate` prints the sheet with it: `51.28u` at the
+meter `VDUT`, the DUT's own current, and `-56.28u` at `VSUP`, which also feeds the bias source.
 
 ## dabg_gm1 (sky130A): a cell drawn by coordinates
 
@@ -90,7 +94,8 @@ xsch run miller_ota/gen_miller_ota.py                  # rewrites lib/xk/miller_
 xsch verify lib/xk/miller_ota.sch                      # PASS, no overlap candidates, 3 groups
 xsch run tb_miller_ota/gen_tb_miller_ota.py            # rewrites lib/xk/tb_miller_ota.sch
 xsch verify lib/xk/tb_miller_ota.sch                   # PASS, no overlap candidates
-ngspice -b xsch_out/tb_miller_ota.spice                # the bench runs: operating point and step
+(cd xsch_out && ngspice -b tb_miller_ota.spice)        # the bench runs: operating point and step
+xsch render lib/xk/tb_miller_ota.sch --annotate        # xsch_out/tb_miller_ota_op.png: 51.28u at VDUT
 ```
 
 `xschemrc.example` is the same rc written by hand, for a setup without `xsch.ini`: it takes the
