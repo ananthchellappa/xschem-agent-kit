@@ -98,12 +98,58 @@ class GeomTests(unittest.TestCase):
     def test_text_bbox_anchor_and_flip(self):
         b = geom.text_bbox("abcd", 100, 50, 0, 0, 0.25)
         self.assertEqual((b[0], b[1]), (100, 50))
-        self.assertAlmostEqual(b[2] - b[0], 4 * geom.CHAR_ADVANCE * 0.25)
+        self.assertAlmostEqual(b[2] - b[0], geom.text_width("abcd"))
         f = geom.text_bbox("abcd", 100, 50, 0, 1, 0.25)
         self.assertEqual(f[2], 100)                                 # flip 1: text ends at the anchor
         v = geom.text_bbox("abcd", 100, 50, 1, 0, 0.25)
         self.assertEqual(v[0], 100 - geom.LINE_HEIGHT * 0.25)       # rot 1: vertical, rising from the anchor
-        self.assertEqual(v[3], 50 + 4 * geom.CHAR_ADVANCE * 0.25)
+        self.assertEqual(v[3], 50 + geom.text_width("abcd"))
+        c = geom.text_bbox("abcd", 100, 50, 0, 0, 0.25, hcenter=True, vcenter=True)
+        self.assertAlmostEqual((c[0] + c[2]) / 2, 100)              # centred on the anchor, both ways
+        self.assertAlmostEqual((c[1] + c[3]) / 2, 50)
+
+    def test_text_width_is_what_xschem_draws(self):
+        # measured on xschem-claude (xschem get bbox_selected, zoomed in), DejaVu Sans
+        for text, size, drawn in (("10 uA while Q is high", 0.25, 137.3), ("2 uA", 0.25, 29.5),
+                                  ("iiiiiiiiiillllllllll", 0.25, 72.1), ("MMMMMMMMMMWWWWWWWWWW", 0.25, 241.0),
+                                  ("title: a level shifter (draft 3)", 0.4, 288.9), ("nfet_g5v0d10v5", 0.2, 84.9)):
+            self.assertAlmostEqual(geom.text_width(text, size), drawn, delta=0.006 * drawn)
+        self.assertEqual(geom.text_width("short\nthe longer line"), geom.text_width("the longer line"))
+        two = geom.text_bbox("a\nb", 0, 0, 0, 0, 0.25)
+        self.assertAlmostEqual(two[3], 30.25)                       # 15.1 a line at size 0.25, as measured
+
+    def test_wrap_fills_lines_up_to_the_limit(self):
+        note = "one two three four five six seven eight nine ten"
+        lines = geom.wrap(note, 80)
+        self.assertEqual(" ".join(lines), note)
+        self.assertTrue(all(geom.text_width(ln) <= 80 for ln in lines))
+        self.assertGreater(geom.text_width(lines[0] + " " + lines[1].split()[0]), 80)     # the first line is full
+        self.assertEqual(geom.wrap("kept\nas written, however long the second line is", 40),
+                         ["kept", "as written, however long the second line is"])
+        self.assertEqual(geom.wrap("averyveryverylongword and", 40), ["averyveryverylongword", "and"])
+        self.assertEqual(geom.wrap("", 40), [""])
+
+    def test_a_pin_lead_is_read_from_the_symbol(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "lib"))
+            head = 'v {xschem version=3.4.8RC file_version=1.3}\nK {type=nmos\nformat="@name @pinlist"\ntemplate="name=M1"}\n'
+            def pin(n, x, y):
+                return f"B 5 {x - 2.5} {y - 2.5} {x + 2.5} {y + 2.5} {{name={n} dir=inout}}\n"
+            with open(os.path.join(d, "lib", "fet.sym"), "w") as f:       # D and S with vertical leads, G horizontal, B none
+                f.write(head + "L 4 20 -30 20 -17.5 {}\nL 4 20 17.5 20 30 {}\nL 4 -20 0 -5 0 {}\nL 4 5 -17.5 20 -17.5 {}\n"
+                        + pin("D", 20, -30) + pin("G", -20, 0) + pin("S", 20, 30) + pin("B", 20, 0))
+            with open(os.path.join(d, "lib", "blk.sym"), "w") as f:       # a block: side pins far from the middle, one on top
+                f.write(head + "B 4 -80 -140 80 140 {}\nL 4 -100 -120 -80 -120 {}\nL 4 0 -160 0 -140 {}\n"
+                        + pin("IN", -100, -120) + pin("VDD", 0, -160) + pin("EDGE", 80, 120) + pin("CORNER", 80, 140))
+            cache = geom.SymbolCache([d])
+            fet, blk = cache.get("lib/fet"), cache.get("lib/blk")
+            self.assertEqual([fet.lead(p) for p in "DGSB"], ["up", "left", "down", "right"])
+            # IN is further above the origin than beside it, and still a left pin: its lead says so
+            self.assertEqual([blk.lead(p) for p in ("IN", "VDD", "EDGE", "CORNER")], ["left", "up", "right", "down"])
+            recs = schfile.parse("C {lib/fet} 0 0 1 0 {name=M1}\nC {lib/fet} 0 0 2 1 {name=M2}\n")
+            lying, turned = geom.placed_instances(recs, cache)
+            self.assertEqual((lying.lead("D"), lying.lead("G")), ("right", "up"))      # rot 1 turns the leads with the device
+            self.assertEqual((turned.lead("D"), turned.lead("G")), ("down", "left"))   # rot 2 and flip: upside down, gate still left
 
     def test_resolve_layouts(self):
         with tempfile.TemporaryDirectory() as d:
@@ -123,7 +169,7 @@ class GeomTests(unittest.TestCase):
             boxes = dict(geom.placed_instances(recs, geom.SymbolCache([lib]))[0].text_boxes())
             self.assertIn("{vos}", boxes)                          # as the sheet prints it, braces unescaped
             box = boxes["{vos}"]
-            self.assertAlmostEqual(box[2] - box[0], 5 * geom.CHAR_ADVANCE * 0.2)
+            self.assertAlmostEqual(box[2] - box[0], geom.text_width("{vos}", 0.2))
 
 
     def test_template_with_a_quoted_default_is_read_whole(self):
@@ -175,6 +221,172 @@ class CliTests(unittest.TestCase):
             rc, out = _run("overlaps", sch, "--lib", lib)
             self.assertEqual(rc, 0)
             self.assertIn("no overlaps found", out)
+
+
+class StyleTests(unittest.TestCase):
+    """How a sheet is drawn (the owner's review of 2026-12-31): a pin is left the way its lead points, on every
+    side of the device; no four wires meet in one point; no text passes the drawing's right edge."""
+
+    def _found(self, d, draw):
+        s = _fets({}, {})                      # M1 at (0,0), M2 at (200,0): d on top at y = -40, s below at y = 40
+        draw(s)
+        return check.style(schfile.parse(s.dumps()), geom.SymbolCache([_lib_with_fet(d)]))
+
+    def test_a_top_or_bottom_pin_is_left_along_its_lead(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self._found(d, lambda s: (s.wire(0, -40, 100, -40), s.wire(200, 40, 100, 40))), [
+                "M1.d at (0,-40) is on the top of the device and its wire arrives from the right: leave the pin upwards, then turn",
+                "M2.s at (200,40) is on the bottom of the device and its wire arrives from the left: leave the pin downwards, then turn"])
+            # up from the pin and then across, which is what vh() draws; hv() arrives on the other pin from above
+            self.assertEqual(self._found(d, lambda s: (s.vh(0, -40, 100, -80), s.hv(100, -80, 200, -40))), [])
+            # a device hanging on a rail: the wire passes over the pin and makes a T with the lead
+            self.assertEqual(self._found(d, lambda s: s.wire(-100, -40, 300, -40)), [])
+            # a port's pin is where a name is attached, not a lead
+            def port(s):
+                s.inst("lib/port", "p1", 400, 0, attrs={"lab": "A"})
+                s.wire(400, -40, 300, -40)
+            self.assertEqual(self._found(d, port), [])
+            # a device laid down (rot 1) has its leads lying: a wire along the row continues them
+            def lying(s):
+                s.inst("lib/nfet", "M3", 600, 0, rot=1)
+                s.wire(640, 0, 700, 0)
+            self.assertEqual(self._found(d, lying), [])
+
+    def test_a_side_pin_is_left_sideways_and_a_strap_to_the_own_pin_is_fine(self):
+        with tempfile.TemporaryDirectory() as d:
+            schfile.write_sym(os.path.join(d, "lib", "fet4.sym"), "fet4", [], [("d", "inout", 20, -40, "t"), ("s", "inout", 20, 40, "b"),
+                              ("g", "inout", -20, 0, "l"), ("b", "inout", 20, 0, "r")], 20, 40, template="name=M1", sym_type="nmos", title=False)
+            cache = geom.SymbolCache([d])
+            def found(draw, flip=0):
+                s = schfile.Sheet()
+                s.inst("lib/fet4", "M1", 0, 0, flip=flip)
+                draw(s)
+                return check.style(schfile.parse(s.dumps()), cache)
+            # a gate is reached from its side: a vertical wire that ends on it makes a corner at the pin
+            self.assertEqual(found(lambda s: s.wire(-20, 0, -20, 100)), [
+                "M1.g at (-20,0) is on the left of the device and its wire arrives from below: leave the pin to the left, then turn"])
+            self.assertEqual(found(lambda s: s.wire(20, 0, 20, -100), flip=1), [
+                "M1.g at (20,0) is on the right of the device and its wire arrives from above: leave the pin to the right, then turn"])
+            self.assertEqual(found(lambda s: s.hv(-20, 0, -60, 100)), [])               # out to the left, then down
+            self.assertEqual(found(lambda s: s.wire(-20, -100, -20, 100)), [])          # a line passing the gate: a T with its lead
+            self.assertEqual(found(lambda s: s.wire(20, 0, 20, 40)), [])                # the body strapped to the source, on the device's own line
+            self.assertEqual(found(lambda s: s.wire(20, 0, 100, 0)), [])                # the body wired away to the right
+            # a top pin reached from below would run through the device
+            self.assertEqual(found(lambda s: (s.wire(20, -40, 20, -20), s.wire(20, -20, 100, -20))), [
+                "M1.d at (20,-40) is on the top of the device and its wire arrives from below: leave the pin upwards, then turn"])
+
+    def test_vh_and_hv_are_two_wires_or_one(self):
+        s = schfile.Sheet()
+        s.vh(0, -40, 100, -80)
+        s.hv(0, 0, 100, 50)
+        s.vh(0, 0, 0, 90)                      # nothing to turn: one wire
+        self.assertEqual(s.lines[1:], ["N 0 -40 0 -80 {}\n", "N 0 -80 100 -80 {}\n", "N 0 0 100 0 {}\n", "N 100 0 100 50 {}\n",
+                                       "N 0 0 0 90 {}\n"])
+
+    def test_four_wires_in_one_point_read_as_a_crossing(self):
+        with tempfile.TemporaryDirectory() as d:
+            def cross(s):
+                s.wire(100, -200, 100, -100)
+                s.wire(100, -100, 100, 0)
+                s.wire(0, -100, 100, -100)
+                s.wire(100, -100, 200, -100)
+            self.assertEqual(self._found(d, cross), ["four wires meet at (100,-100), which reads as a crossing: move one branch "
+                                                     "along the trunk so that two T junctions show"])
+            def crossing(s):                   # two wires that cross without an end in the point are not joined at all
+                s.wire(100, -200, 100, 0)
+                s.wire(0, -100, 200, -100)
+            self.assertEqual(self._found(d, crossing), [])
+            def staggered(s):
+                s.wire(100, -200, 100, 0)
+                s.wire(0, -100, 100, -100)
+                s.wire(100, -120, 200, -120)
+            self.assertEqual(self._found(d, staggered), [])
+
+    def test_a_text_does_not_pass_the_drawings_right_edge(self):
+        with tempfile.TemporaryDirectory() as d:
+            note = "A note that is much longer than the two devices under it are wide, in one line."
+            def long(s):
+                s.wire(0, -40, 0, -100)        # the rightmost pin is M2's, at x = 200
+                s.text(note, -100, -300)
+            (found,) = self._found(d, long)
+            self.assertEqual(found, 'text "A note that is much longer than ..." ends at x = 409, 209 past the drawing\'s right edge '
+                                    "(200): wrap it there")
+            def wrapped(s):
+                s.wire(0, -40, 0, -100)
+                self.assertEqual(s.notes([note, "Short."], (-100, -100, 200, 40), title="two devices"), "above")
+            self.assertEqual(self._found(d, wrapped), [])
+            s = schfile.Sheet()
+            s.notes([note, "Short."], (-100, -100, 200, 40), title="two devices")
+            title, first, last = schfile.texts(schfile.parse(s.dumps()))
+            self.assertEqual((title.text, title.size, title.xy), ("two devices", 0.4, (-100, -306)))
+            self.assertEqual(first.text, "A note that is much longer than the two\ndevices under it are wide, in one line.")
+            self.assertEqual((first.xy, last.xy), ((-100, -241), (-100, -200)))       # the last line 100 above the drawing's top
+            one = schfile.Sheet()                                                      # one-line notes keep a pitch of 25
+            one.notes(["a", "b", "c"], (0, 100, 2000, 900))
+            self.assertEqual([r.xy[1] for r in schfile.texts(schfile.parse(one.dumps()))], [-50, -25, 0])
+            # a text that passes the edge by less than the estimate is good for is left alone
+            def close(s):
+                s.wire(0, -40, 0, -100)
+                s.text("x" * 38, -100, -300)
+            self.assertEqual(self._found(d, close), [])
+
+    def test_the_notes_of_a_narrow_sheet_stand_beside_the_drawing(self):
+        long = ("word " * 50).strip()
+        narrow = schfile.Sheet()              # 600 x 500 with three long notes: above it they would make a tall page
+        self.assertEqual(narrow.notes([long] * 3, (0, 0, 600, 500), title="a narrow cell and what it is for, said at some length"), "beside")
+        texts = list(schfile.texts(schfile.parse(narrow.dumps())))
+        self.assertEqual({r.xy[0] for r in texts}, {760})                    # 160 right of the rightmost pin
+        self.assertEqual(texts[0].xy[1], 0)                                   # its top at the drawing's top
+        self.assertTrue(all(geom.text_width(r.text, r.size) <= 300 for r in texts))       # wrapped to a column
+        self.assertLess(texts[-1].xy[1] + (texts[-1].text.count("\n") + 1) * 15.125, 500)   # and no taller than the drawing
+        with tempfile.TemporaryDirectory() as d:                              # a text beside the drawing is not past its edge
+            s = _fets({}, {})
+            s.wire(0, -40, 0, -100)
+            s.notes([long], (0, -100, 200, 40), where="beside")
+            self.assertEqual(check.style(schfile.parse(s.dumps()), geom.SymbolCache([_lib_with_fet(d)])), [])
+        wide = schfile.Sheet()                # 1840 x 900 with eleven such notes: above, wrapped at the right edge
+        self.assertEqual(wide.notes([long] * 11, (-400, -400, 1440, 500), title="a level shifter"), "above")
+        self.assertTrue(all(r.xy[0] == -400 and geom.text_width(r.text, r.size) <= 1840 for r in schfile.texts(schfile.parse(wide.dumps()))))
+        medium = schfile.Sheet()              # beside would show it a fifth larger: not enough to leave the usual place
+        self.assertEqual(medium.notes([("word " * 30).strip()] * 2, (0, 0, 900, 700), title="a medium cell"), "above")
+        self.assertEqual(medium.notes([long], (0, 0, 900, 700), where="beside"), "beside")       # either can be forced
+
+    def test_a_leg_current_is_centred_and_never_a_zero(self):
+        s = schfile.Sheet()
+        s.leg(120, -400, "10 uA while Q is high")
+        s.leg(120, 400, "2 uA", below=True)
+        self.assertEqual(s.lines[1:], ["T {10 uA while Q is high} 120 -440 0 0 0.25 0.25 {hcenter=true}\n",
+                                       "T {2 uA} 120 415 0 0 0.25 0.25 {hcenter=true}\n"])
+        first = next(schfile.texts(schfile.parse(s.dumps())))
+        box = geom.text_bbox(first.text, *first.xy, 0, 0, 0.25, *geom.centred(first.attrs))
+        self.assertAlmostEqual((box[0] + box[2]) / 2, 120)
+        for zero in ("0", " 0 ", "0 uA", "0.0 A", "0 (start-up)", ".0 uA"):
+            with self.assertRaisesRegex(ValueError, "gets no text, not a zero"):
+                s.leg(0, 0, zero)
+        for fine in ("0.5 uA", "10 uA", "20 nA (tail)", "0.25 uA"):
+            self.assertFalse(schfile.is_zero(fine))
+
+    def test_the_style_command(self):
+        with tempfile.TemporaryDirectory() as d:
+            lib = _lib_with_fet(d)
+            sch = os.path.join(d, "t.sch")
+            s = _fets({}, {})
+            s.wire(0, -40, 100, -40)
+            with open(sch, "w") as f:
+                f.write(s.dumps())
+            rc, out = _run("style", sch, "--lib", lib)
+            self.assertEqual(rc, 1)
+            self.assertEqual(out.splitlines()[0], "1 style finding(s):")
+            self.assertIn("  M1.d at (0,-40) is on the top of the device", out)
+            with open(sch, "w") as f:
+                f.write(_fets({}, {}).dumps())
+            rc, out = _run("style", sch, "--lib", lib)
+            self.assertEqual((rc, out), (0, "no style findings (text widths are estimates; confirm with a render)\n"))
+            with open(sch, "a") as f:
+                f.write("C {lib/absent} 400 0 0 0 {name=X9}\n")
+            rc, out = _run("style", sch, "--lib", lib)
+            self.assertEqual(rc, 2)
+            self.assertIn("INCOMPLETE", out)
 
 
 def _deck(text):
@@ -453,14 +665,14 @@ class ProjectTests(unittest.TestCase):
             deck = self._project(d)
             good = _fets({"W": "2"}, {"W": "2"})
             good.group("pair_in", ["M1", "M2"], "W L")
-            good.wire(0, -40, 200, -40)          # drain to drain, source to source: no pin is left open
-            good.wire(0, 40, 200, 40)
+            good.path((0, -40), (0, -60), (200, -60), (200, -40))      # drain to drain, source to source: no pin is
+            good.path((0, 40), (0, 60), (200, 60), (200, 40))          # left open, and each is left along its lead
             with open(os.path.join(d, "t.sch"), "w") as f:
                 f.write(good.dumps())
             with _cwd(d), _env(XSCH_CONFIG=None, XSCHEM=None, FAKE_DECK=deck, FAKE_SAYS=None):
                 rc, out = _run("verify", "t.sch", "--no-render")
                 self.assertEqual(out, "netlist   ok    out/t.spice, 2 device lines\nautonets  ok\nerc       ok\n"
-                                      "overlaps  none\ngroups    ok    1 group(s)\nPASS\n")
+                                      "overlaps  none\nstyle     ok\ngroups    ok    1 group(s)\nPASS\n")
                 self.assertEqual(rc, 0)
                 rc, out = _run("verify", "t.sch", "--no-render", "--against", deck)
                 self.assertIn("guard     ok    EQUIVALENT: 2 element lines compared", out)
@@ -472,6 +684,17 @@ class ProjectTests(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 self.assertIn("erc       ok    4 warning(s)\n            warning: M1 d: the only connection of an unnamed net\n", out)
                 self.assertEqual(out.splitlines()[-1], "PASS with 4 warning(s)")
+                # a drawing fault is a warning too: shown under the style step, counted, and the sheet passes
+                sideways = _fets({"W": "2"}, {"W": "2"})
+                sideways.wire(0, -40, 200, -40)
+                sideways.path((0, 40), (0, 60), (200, 60), (200, 40))
+                with open(os.path.join(d, "t.sch"), "w") as f:
+                    f.write(sideways.dumps())
+                rc, out = _run("verify", "t.sch", "--no-render")
+                self.assertEqual(rc, 0)
+                self.assertIn("style     ok    2 warning(s)\n            M1.d at (0,-40) is on the top of the device and its wire "
+                              "arrives from the right: leave the pin upwards, then turn\n", out)
+                self.assertEqual(out.splitlines()[-1], "PASS with 2 warning(s)")
                 with open(os.path.join(d, "t.sch"), "w") as f:
                     f.write(good.dumps())
                 # an auto-named net, a symbol xschem did not find, a group edited apart: three failures, all named
@@ -666,9 +889,49 @@ class PlaceTests(unittest.TestCase):
             rep = "\n".join(c.report())
             self.assertIn("8 nets, 7 wired, 1 by label", rep)
             self.assertIn("by label: IB (bias)", rep)
-            self.assertIn("no leg current given for: MP2 MN1 MN0", rep)
+            self.assertIn("legs without a current: MP2 MN1 MN0  (where a leg carries a static current", rep)
             self.assertIn("on no rail: MN9", rep)
             self.assertEqual(sum(r.text == "5 uA" for r in schfile.texts(recs)), 1)
+
+    def test_a_leg_shows_a_current_only_when_it_carries_a_static_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            cache = _place_lib(d)
+            c = _ota(cache)
+            c.currents(MP1="5 uA", MP2=None, MN1="10 uA (tail)", MN0=None)      # None: this leg carries none
+            sheet = c.build()
+            legs = [r for r in schfile.texts(schfile.parse(sheet.dumps())) if r.attrs.get("hcenter") == "true"]
+            self.assertEqual(sorted(r.text for r in legs), ["10 uA (tail)", "5 uA"])
+            self.assertEqual(next(r for r in legs if r.text == "5 uA").xy[0], c.xy("MP1", "S")[0])   # centred on the leg
+            self.assertNotIn("legs without a current", "\n".join(c.report()))
+            for zero in ("0", "0 uA", "0.0 A", "0 (start-up)"):
+                with self.assertRaisesRegex(place.PlaceError, "not a zero: currents\\(MP2=None\\)"):
+                    c.currents(MP2=zero)
+            c.currents(MP2="0.5 uA")                                            # a small current is a current
+            logic = place.Cell("inv", FakePdk, cache=cache, static=False)       # a cell without static current
+            logic.ports(inp="A", out="Y")
+            logic.devices("MP1 p Y A VDD W=2 L=1\nMN1 n Y A VSS W=1 L=1")
+            logic.columns("MP1 MN1")
+            logic.build()
+            self.assertNotIn("current", "\n".join(logic.report()))
+
+    def test_a_note_is_wrapped_at_the_drawings_right_edge(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = _ota(_place_lib(d))
+            c.title("ota: a five-transistor amplifier")
+            long_note = "This note is far longer than the drawing under it is wide. " * 6
+            c.note(long_note.strip())
+            c.note("A short one.")
+            recs = schfile.parse(c.build().dumps())
+            self.assertEqual(check.style(recs, c.cache), [])                    # nothing past the edge, no pin reached sideways
+            edge = check.right_edge(recs, c.cache)
+            texts = {r.text.split(" ")[0]: r for r in schfile.texts(recs)}
+            wrapped, short, title = texts["This"], texts["A"], texts["ota:"]
+            self.assertGreater(wrapped.text.count("\n"), 1)
+            self.assertEqual(wrapped.text.replace("\n", " "), long_note.strip())
+            self.assertLessEqual(geom.text_width(wrapped.text) + wrapped.xy[0], edge)
+            lines = wrapped.text.count("\n") + 1                                # the block grows upwards
+            self.assertAlmostEqual(short.xy[1] - wrapped.xy[1], 25 + (lines - 1) * 15.125, delta=1)
+            self.assertEqual(wrapped.xy[1] - title.xy[1], 65)
 
     def test_a_source_in_a_gate_path_and_a_chain_between_two_nets_lie_down(self):
         with tempfile.TemporaryDirectory() as d:
@@ -723,6 +986,46 @@ class PlaceTests(unittest.TestCase):
                 x1, y1, x2, y2 = w.coords
                 self.assertFalse(min(x1, x2) < box.xy[0] + 20 and max(x1, x2) > box.xy[0] - 20
                                  and min(y1, y2) < box.xy[1] + 30 and max(y1, y2) > box.xy[1] - 30, w.coords)
+
+    def test_a_label_stub_leaves_a_blocks_top_pin_along_its_lead(self):
+        with tempfile.TemporaryDirectory() as d:
+            cache = _place_lib(d)
+            _sym(os.path.join(d, "pdk", "sw3.sym"), "subcircuit", [("A", -40, 0), ("B", 40, 0), ("T", 0, -50), ("U", 0, 50)])
+            c = place.Cell("far", FakePdk, cache=cache)
+            c.devices("MP1 p x en VDD W=1 L=1\nMN1 n x en VSS W=1 L=1\nMN3 n VDD x z W=1 L=1\nMN4 n z x VSS W=1 L=1")
+            c.block("x1", "pdk/sw3", {"A": "x", "B": "z", "T": "en", "U": "z"})
+            c.ports(inp="en", out="z")
+            c.columns("MP1 MN1 | x1 | MN3 MN4")
+            recs = schfile.parse(c.build().dumps())
+            self.assertEqual([f for f in check.style(recs, cache) if "x1." in f], [])     # no block pin is reached sideways
+            tx, ty = c.xy("x1", "T")
+            ux, uy = c.xy("x1", "U")
+            ax, ay = c.xy("x1", "A")
+            wires = {tuple(w.coords) for w in schfile.wires(recs)}
+            self.assertIn((tx, ty, tx, ty - 40), wires)               # up from the top pin, down from the bottom one
+            self.assertIn((ux, uy, ux, uy + 40), wires)
+            self.assertIn((ax, ay, ax - 40, ay), wires)               # a side pin's stub still runs sideways
+
+    def test_a_port_on_a_leg_joins_beside_the_trunk_so_that_no_four_wires_meet(self):
+        with tempfile.TemporaryDirectory() as d:
+            cache = _place_lib(d)
+            c = place.Cell("stage", FakePdk, cache=cache, static=False)
+            c.ports(inp="g", out="out")
+            c.devices("MP1 p out g VDD W=1 L=1\nMN1 n out g VSS W=1 L=1\nMN3 n VDD out VSS W=1 L=1")
+            c.columns("~ MP1 MN1 | ~ MN3")          # out: both drains of the leg, the port to the left, MN3's gate to the right
+            recs = schfile.parse(c.build().dumps())
+            self.assertEqual(c.by_label, {})
+            self.assertEqual(check.style(recs, cache), [])
+            x, top = c.xy("MP1", "D")
+            bottom = c.xy("MN1", "D")[1]
+            wires = [w.coords for w in schfile.wires(recs)]
+            port = next(r for r in schfile.instances(recs) if r.attrs.get("lab") == "out")
+            trunk = next(w for w in wires if w[1] == w[3] and min(w[0], w[2]) == x and max(w[0], w[2]) > x)
+            self.assertEqual(abs(port.xy[1] - trunk[1]), 20)          # the port's branch runs 20 units beside the trunk
+            self.assertIn((port.xy[0], port.xy[1], x, port.xy[1]), wires)
+            self.assertTrue(top < port.xy[1] < bottom and top < trunk[1] < bottom)    # and both join the leg's own line
+            self.assertEqual(check._ways(wires, x, trunk[1]), {"up", "down", "right"})
+            self.assertEqual(check._ways(wires, x, port.xy[1]), {"up", "down", "left"})
 
     def test_the_npn_helper_labels_its_substrate_and_returns_the_pins(self):
         from xsch.pdk import sky130

@@ -16,6 +16,11 @@ the drawing is the circuit described.
     c.currents(MP1="5 uA", MP2="5 uA", MN1="10 uA (tail)", MN0="5 uA")
     print(c.write("lib/mylib"))
 
+A leg shows a current only when it carries a static one: currents(MPX=None) says that a leg
+carries none, and Cell(..., static=False) that the whole cell does (logic, a switch, a level
+shifter); a zero is refused. title() and note() go over the drawing, wrapped at its rightmost
+pin, or beside a narrow drawing (Sheet.notes decides which shows the drawing larger).
+
 What is decided for you:
   rows     p-type devices hang from the upper rail, the others stand on the lower one; a device
            sits one row further from its rail than the device its lead lands on.
@@ -177,9 +182,10 @@ def _grid(v: float, up: bool = True, step: int = 20) -> float:
 
 class Cell:
     def __init__(self, name: str, pdk=None, vdd: str = "VDD", vss: str = "VSS",
-                 cache: geom.SymbolCache | None = None):
+                 cache: geom.SymbolCache | None = None, static: bool = True):
         self.name, self.pdk, self.vdd, self.vss = name, pdk, vdd, vss
         self.cache = cache
+        self.static = static                   # False: the cell draws no static current, so no leg shows one
         self.devs: dict[str, Dev] = {}
         self._cols: list[list[str]] = []
         self._mirror: list[bool] = []
@@ -270,8 +276,13 @@ class Cell:
             else:
                 self._mirror.pop()
 
-    def currents(self, **by_device: str) -> None:
-        """Typical bias current of each leg, named by its device on the rail: MP1="2 uA"."""
+    def currents(self, **by_device: str | None) -> None:
+        """The static current of each leg that carries one, named by its device on the rail:
+        MP1="2 uA". A leg that carries none is given as None and shows nothing; a zero is
+        refused (CONVENTIONS.md: Leg currents on the sheet)."""
+        for name, txt in by_device.items():
+            if txt is not None and schfile.is_zero(txt):
+                raise PlaceError(schfile.NO_ZERO.format(txt=txt) + f": currents({name}=None)")
         self._cur.update(by_device)
 
     def title(self, text: str) -> None:
@@ -791,6 +802,12 @@ class Cell:
             box = geom.bbox_union(box, tb)
         return box
 
+    def _upright(self, d: Dev, pin: str) -> int:
+        """-1 for a pin on the top of a block, 1 for one on its bottom, 0 for a side pin: the way
+        its lead points as the block is turned (read from the symbol's drawing)."""
+        way = geom.turned(d.sym.lead(pin) if d.sym else None, d.rot, d.flip)
+        return -1 if way == "up" else 1 if way == "down" else 0
+
     def _pin_side(self, d: Dev, pin: str) -> str:
         """Which way a label on this pin points: away from the device."""
         if d.block:
@@ -908,6 +925,8 @@ class Cell:
             out = self._pin_side(d, t.pin)
             if t.kind in ("top", "bot"):
                 end = (x, y + (-20 if t.kind == "top" else 20))
+            elif d.block and self._upright(d, t.pin):    # a pin on the top or bottom of a block: along its lead
+                end = (x, y + self._upright(d, t.pin) * STUB)
             elif t.kind == "ctl" or d.block:
                 end = (x + (STUB if out == "r" else -STUB), y)
             else:
@@ -962,22 +981,13 @@ class Cell:
                 x1, x2, end = self._span(leg, r.port)
                 if end or not r.port:
                     tries.append((leg, x1, x2, end, None))
+            segs: list[connect.Seg] = []
+            port_y, span = r.y, None
             for ts, x1, x2, end, with_bus in tries:
-                segs: list[connect.Seg] = [(x1, r.y, x2, r.y)]
-                if with_bus:
-                    a, b = with_bus
-                    segs.append((*a.at(a.ctl), *b.at(b.ctl)))
-                for t in ts:
-                    x, y = t.dev.at(t.pin)
-                    if t.kind == "ctl":
-                        lane = self._lane(t.dev)
-                        segs += [(x, y, lane, y), (lane, y, lane, r.y)]
-                    elif t.kind == "link":
-                        segs += [(x, y, self.cx[t.acol], y), (self.cx[t.acol], y, self.cx[t.acol], r.y)]
-                    else:
-                        segs.append((x, y, x, r.y))
-                segs = [s for s in segs if s[:2] != s[2:]]
-                if fits(r.net, segs, [(end[0], r.y)] if end else []):
+                shapes = self._trunk_shapes(r, ts, x1, x2, end, with_bus)
+                shape = next((s for s in shapes if fits(r.net, s[0], [(end[0], s[1])] if end else [])), None)
+                if shape:
+                    segs, port_y, span = shape
                     break
             else:
                 ts, with_bus = [], None
@@ -996,13 +1006,13 @@ class Cell:
             r.terms, r.x1, r.x2 = ts, x1, x2
             commit(r.net, segs)
             if r.port and end:
-                pins[r.net] = (r.port, end[0], r.y, end[1])
-                commit(r.net, pts=[(end[0], r.y)])
+                pins[r.net] = (r.port, end[0], port_y, end[1])
+                commit(r.net, pts=[(end[0], port_y)])
             elif r.tap:
                 outer = r.x1 if any(t.kind == "ctl" and self._lane(t.dev) == r.x1 for t in r.terms) else r.x2
                 label(r.net, outer, r.y, 0 if outer == r.x1 else 1) or label(r.net, (r.x1 + r.x2) / 2, r.y, 1, True)
             else:
-                self._name_trunk(r, label)
+                self._name_trunk(r, label, span)
         # labels: every terminal no wire reached
         for n, ts in loose.items():
             home = port_home.get(n, "none")
@@ -1032,11 +1042,9 @@ class Cell:
             labels.append((far, y, n, 0 if kind == "opin" else 1, 0, False))
         # the sheet, instances in the order described
         s = Sheet()
-        top = self.y_vdd - 100
-        for i, ln in enumerate(self._notes):
-            s.text(ln, self.x_left, top - 25 * (len(self._notes) - 1 - i))
-        if self._title:
-            s.text(self._title, self.x_left, top - 25 * len(self._notes) - 40, 0.4)
+        right = max([v for _, w in wires for v in (w[0], w[2])] + [x for _, x, _, _ in pins.values()]
+                    + [lab[0] for lab in labels] + [d.at(p)[0] for d in self.devs.values() for p in d.nets])
+        s.notes(self._notes, (self.x_left, self.y_vdd, right, self.y_vss), self._title)
         for n in [self.vdd, self.vss] + [n for n in self._ports if n not in (self.vdd, self.vss)]:
             if n in pins:
                 kind, x, y, flip = pins[n]
@@ -1048,11 +1056,13 @@ class Cell:
         for x, y, n, flip, rot, on_wire in labels:
             s.lab(x, y, n, flip=flip, rot=rot, wire=on_wire)
         for name, (x, below) in legs.items():
-            if name in self._cur:
+            if self._cur.get(name) is not None:
                 s.leg(x, self.y_vss if below else self.y_vdd, self._cur[name], below=below)
-        missing = [n for n in legs if n not in self._cur]
+        missing = [n for n in legs if n not in self._cur] if self.static else []
         if missing:
-            self.remarks.append("no leg current given for: " + " ".join(missing) + "  (currents(NAME=\"2 uA\"))")
+            self.remarks.append("legs without a current: " + " ".join(missing) + "  (where a leg carries a static "
+                                "current: currents(NAME=\"2 uA\"); where it carries none: currents(NAME=None), or "
+                                "Cell(..., static=False) for a cell without any. No zeros)")
         stray = [n for n in self._cur if n not in legs]
         if stray:
             self.remarks.append("currents() names devices that are on no rail: " + " ".join(stray))
@@ -1071,9 +1081,58 @@ class Cell:
                 return True
         return False
 
-    def _name_trunk(self, r: Route, label) -> None:
-        """The net's name on its trunk, clear of the wires that cross it."""
-        xs = sorted({r.x1, r.x2} | {self._attach_x(t) for t in r.terms})
+    def _trunk_shapes(self, r: Route, ts: list[Term], x1: float, x2: float, end, with_bus):
+        """The wires of a trunk over these terminals, best first: (segments, the y of its port
+        pin, the stretch that carries the net's name or None for all of it).
+
+        Where a lead from above and a lead from below meet the trunk on one vertical line and the
+        trunk goes on to both sides, four wires would meet in one point, which reads as a
+        crossing. The side with fewer terminals then runs 20 units higher or lower and joins the
+        same vertical line: two T junctions. The plain trunk follows as the fallback."""
+        joins = []                                   # per terminal: its wires up to the vertical, that vertical's x, where it starts
+        for t in ts:
+            x, y = t.dev.at(t.pin)
+            if t.kind == "ctl":
+                lane = self._lane(t.dev)
+                joins.append(([(x, y, lane, y)], lane, y))
+            elif t.kind == "link":
+                joins.append(([(x, y, self.cx[t.acol], y)], self.cx[t.acol], y))
+            else:
+                joins.append(([], x, y))
+        extra = [(*with_bus[0].at(with_bus[0].ctl), *with_bus[1].at(with_bus[1].ctl))] if with_bus else []
+
+        def shape(trunk, y_at):
+            segs = trunk + extra
+            for pre, ax, y in joins:
+                segs += pre + [(ax, y, ax, y_at(ax))]
+            return [s for s in segs if s[:2] != s[2:]]
+
+        sides: dict[float, set[bool]] = {}
+        for _, ax, y in joins:
+            sides.setdefault(ax, set()).add(y < r.y)
+        four = [ax for ax, s in sides.items() if len(s) == 2 and x1 < ax < x2]
+        if len(four) == 1 and not r.tap:
+            xc = four[0]
+            left = sum(ax < xc for _, ax, _ in joins) + bool(end and end[0] < xc)
+            right = sum(ax > xc for _, ax, _ in joins) + bool(end and end[0] > xc)
+            shift_left = left < right or (left == right and (not end or end[0] < xc))
+            def room(dy):        # how far the vertical on that side of the trunk runs: the longer one first
+                return min(abs(y - r.y) for _, ax, y in joins if ax == xc and (y < r.y) == (dy < 0))
+            for dy in sorted((-20, 20), key=room, reverse=True):
+                y2 = r.y + dy
+                if room(dy) <= 20:       # the vertical must pass y2, not end on it
+                    continue
+                shifted = (lambda ax: ax < xc) if shift_left else (lambda ax: ax > xc)
+                trunk = [(x1, y2, xc, y2), (xc, r.y, x2, r.y)] if shift_left else [(x1, r.y, xc, r.y), (xc, y2, x2, y2)]
+                yield (shape(trunk, lambda ax: y2 if shifted(ax) else r.y), y2 if end and shifted(end[0]) else r.y,
+                       (xc, x2) if shift_left else (x1, xc))
+        yield shape([(x1, r.y, x2, r.y)], lambda ax: r.y), r.y, None
+
+    def _name_trunk(self, r: Route, label, span: tuple[float, float] | None = None) -> None:
+        """The net's name on its trunk (on the stretch `span` of it, when one side runs off the
+        track), clear of the wires that cross it."""
+        a, b = span or (r.x1, r.x2)
+        xs = sorted({a, b} | {x for x in (self._attach_x(t) for t in r.terms) if a <= x <= b})
         if r.x1 == r.x2:
             t = r.terms[0]
             y0 = t.dev.at(t.pin)[1]

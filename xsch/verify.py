@@ -7,6 +7,8 @@
              Warnings are shown and do not: open bits, a bus tap that connects nothing
   guard      with a reference deck: the same circuit under a one-to-one net renaming
   overlaps   estimated collisions; candidates to judge on the render, never a failure
+  style      how the sheet is drawn: a pin whose wire does not continue its lead, four wires
+             meeting in one point, a text past the drawing's right edge. Warnings, never a failure
   groups     the sheet's instance groups are in order
   render     a PNG to look at
 
@@ -70,6 +72,9 @@ def verify(sch: str, outdir: str, cache: geom.SymbolCache, rcfile: str | None = 
         out.extend("          " + ln for ln in check.overlap_report(pairs).splitlines()[1:11])
     else:
         out.append("overlaps  none")
+    drawn = check.style(recs, cache)                     # how it is drawn: shown and counted, never a failure
+    warned += len(drawn)
+    step("style", True, f"{len(drawn)} warning(s)" if drawn else "", drawn[:12])
     found, loose = groups.check_groups(recs, cache)
     problems = [f"{g.name}: {p}" for g in found.values() for p in g.problems] + loose
     if found or loose:
@@ -84,7 +89,7 @@ def verify(sch: str, outdir: str, cache: geom.SymbolCache, rcfile: str | None = 
         except (RuntimeError, FileNotFoundError) as e:
             step("render", False, str(e).splitlines()[0])
     if cache.missing:
-        out.append("INCOMPLETE: symbols not found, so erc, overlaps and groups were only partly checked: "
+        out.append("INCOMPLETE: symbols not found, so erc, overlaps, style and groups were only partly checked: "
                    + " ".join(sorted(cache.missing)))
     if failed:
         out.append("FAIL: " + ", ".join(failed))

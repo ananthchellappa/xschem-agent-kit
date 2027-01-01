@@ -38,7 +38,8 @@ print(b.write("lib/mylib"))
 Lines are `NAME KIND net net key=value`: kinds `V I R C L` from the devices library, or a kind of
 the PDK module; a value with spaces is quoted. Instances are written in the order of the
 `dut()` and `devices()` calls, which is the netlist order; for a redraw keep the old order.
-Another sub-cell is `b.block(name, symbol, {pin: net})`; `b.title()` and `b.note()` add text.
+Another sub-cell is `b.block(name, symbol, {pin: net})`; `b.title()` and `b.note()` add text
+over the drawing, wrapped at its rightmost pin.
 
 The DUT stands in the middle as its symbol is drawn. Where an element goes follows from what
 it connects; the side of each DUT pin is read from the symbol:

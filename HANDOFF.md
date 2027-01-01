@@ -211,6 +211,37 @@ repository. Everything here was run on the seeding machine on 2026-12-19; nothin
   a sheet that has pins; a bench call that writes the probe card, returns the vector name and
   checks the path against the netlist; a guard option that reads a 0 V source as a wire, so
   that taking a meter out of a cell reports as equivalent but for the meters.
+- **Five drawing rules from the owner's review of a kit-drawn sheet (2026-12-31, DECISIONS.md
+  #18 to #22).** A wire leaves a pin the way its lead points, on every side; no zero is written
+  for a current; text defers to the drawing; no four wires meet in one point; a narrow sheet
+  has its notes beside it.
+  - *Measured on xschem-claude* (`xschem get bbox_selected` of fourteen texts at five zooms):
+    text is drawn at 52 units per em per unit of size in the system's sans-serif, so a width is
+    the sum of the font's advance widths. With DejaVu Sans read from its own `hmtx` table the
+    model is within 0.2 % zoomed in and within about 3 % at one unit per pixel, where advances
+    are rounded to pixels. A line is 60.5 per unit of size, and so is the pitch of a multi-line
+    text. `hcenter=true` and `vcenter=true` centre a text on its anchor. The kit's earlier
+    estimate (40 per character) was about 1.5 times too wide; `geom.text_width` replaces it, and
+    the placer now packs the example amplifier 100 units narrower.
+  - *Which way a pin's lead points* is read from the symbol (`Symbol.lead`). A rule by the pin's
+    place from the origin alone disagrees with the drawn lead on 110 pins of 41 symbols in the
+    libraries here: blocks whose side pins sit far from the middle, and blocks whose top and
+    bottom pins sit far to the side (the example's switch cell).
+  - *Built*: `xsch style` and the `style` step of `verify` (warnings); `Sheet.vh`, `Sheet.hv`;
+    `Sheet.notes`, which chooses over or beside the drawing; `Sheet.leg` centred and refusing a
+    zero; `currents(NAME=None)` and `Cell(..., static=False)`; in the placer, a label stub on a
+    block's top or bottom pin along the lead, and one side of a trunk moved 20 units where
+    four wires would meet. The example switch cell's notes stand beside its drawing.
+  - *Checked*: on the reviewed sheet as first drawn the check reports exactly the four pins the
+    owner rewired, the two junctions and the three notes; everything the kit draws (the four
+    examples, the fifteen sheets its tests build, the placer's own `dabg_gm1`) is free of
+    findings; the bench's three numbers are unchanged.
+  - *Not done*: the bench template does not stagger a four-way junction (none arises in its
+    tested shapes; `style` would report one). A generator that refuses to write over a sheet
+    edited by hand, and `xsch diff`, stay item 9 of the open work; the review showed the need
+    (two of eight sheets edited by hand in one evening). The owner's older sheets carry many
+    findings of the new check (on 68 sheets of one library: 178 pins, 176 texts, 5 junctions);
+    they are warnings there.
 
 ## How the seeding machine verified
 

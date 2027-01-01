@@ -41,7 +41,12 @@ c.group("pair_in", "M1 M2", "W L nf mult")     # matched sets: the xschem-groups
 print(c.write("lib/mylib"))                    # .sch, and the .sym if there is none
 ```
 Run it with `xsch run gen_cell.py`. The report says what was wired, what goes by label and
-why, and which legs lack a current.
+why, and which legs have no current written.
+
+- **A leg current only where one flows at rest.** `currents(MP3=None)` says a leg carries none
+  and writes nothing; `Cell("shifter", sky130, static=False)` says it of the whole cell (logic, a
+  switch, a driver, a level shifter). A zero is refused. A current in one state only says
+  which: `"10 uA while Q is high"`.
 
 - **Kinds** (sky130): `n p n18 p18 nvt` take `d g s [b]`, `npn` `c b e [sub]`, `pnp` `c b e`,
   `res` `p m [b]` (`model=res_generic_m1 W= L=` is a metal resistor, two leads), `cap` `c0 c1`;
@@ -51,7 +56,9 @@ why, and which legs lack a current.
 - **Decided for you**: rows (p-type hang from VDD, the rest stand on VSS, each one row beyond
   the device its lead lands on); pair gates outward; a two-device mirror's gates facing on one
   bus with the diode's L; one trunk per net; a lone input's pin straight on its gate; leg
-  currents on the rails; instance order as written.
+  currents on the rails; every pin left along its lead, no four wires in one point; title and
+  notes over the drawing, wrapped at its rightmost pin, or beside a narrow one; instance order
+  as written.
 - **`~` in front of a column** mirrors it (gates to the right): the right half of a
   differential cell, `"A1 A2 | P1 | T | ~ P2 | ~ B1 B2"`.
 - **Left out of `columns()`**: a source in series with one gate is drawn on that gate's line;
@@ -88,7 +95,10 @@ s = Sheet()
 s.pin("iopin", 0, -700, "VDD", flip=1); s.wire(0, -700, 1200, -700)
 pdk.fet(s, "MP1", "p", 300, -640, 6, 6, "VDD")        # W=6 L=6, body VDD
 s.wire(320, -670, 320, -700)                           # the lead to the rail, 30 units
-s.lab(260, -640, "vbp"); s.leg(320, -700, "2 uA")
+s.lab(260, -640, "vbp"); s.leg(320, -700, "2 uA")     # a leg current only where one flows at rest; never a zero
+s.vh(320, -610, 500, -560)                             # out of a top or bottom pin: along its lead to y, then across
+s.hv(280, -640, 200, -500)                             # out of a side pin: along its lead to x, then up or down
+s.notes(["Why MP1 is 6/6: ..."], (0, -700, 1200, 140), title="cell: what it is")   # box: the drawing's pins and wires
 s.pin("ipin", 0, -300, "T[4:0]"); s.bus((0, -300), (400, -300))   # a multi-bit signal: one bus pin on a drawn bus
 t = s.tap(200, -300, "[3]")                            # a tap: wire bit T[3] on from t["tap"]
 r = s.inst("devices/res", "R[88:0]", 600, -100)        # a bussed instance (89 units); inst returns {pin: (x, y)}
@@ -101,7 +111,13 @@ Geometry comes from the symbols, never from memory: `s.inst` and the `pdk` helpe
 defaults), `xsch pins cell.sch --inst M1` (where they landed). `flip 1` mirrors x; a vertical
 two-pin device with `rot 1` has its first pin at +x, with `rot 3` at -x. The rules the writer
 cannot enforce are yours: rails as wires, bodies stubbed to the source, one visible diode tap
-per mirror, pair gates outward, every net named, instances in the old order on a redraw.
+per mirror, pair gates outward, every net named, instances in the old order on a redraw. A
+wire leaves a pin the way its lead points (top: up, bottom: down, a gate on the left: left):
+`s.wire(*pin, trunk_x, pin_y)` from a top pin lands on it sideways, and so does a vertical wire
+that ends on a gate. Use `s.vh` and `s.hv`, and give two branches onto one trunk different
+heights (20 apart), so that no four wires meet in one point. `s.notes` takes the drawing's box
+(x1, y1, x2, y2 of its pins and wires): it wraps the notes over the drawing at the rightmost
+pin, or puts them beside a narrow drawing, whichever shows the drawing larger on a screen.
 
 ## 3. Verify, in one call
 
@@ -109,9 +125,11 @@ per mirror, pair gates outward, every net named, instances in the old order on a
 xsch verify lib/mylib/cell.sch                         # a new cell
 xsch verify lib/mylib/cell.sch --against old/cell.spice    # a redraw: old/ holds `xsch netlist old.sch -o old`
 ```
-One line per step (netlist, autonets, guard, overlaps, groups, render) and a last line: `PASS`,
-`FAIL: <steps>` or `INCOMPLETE` (a symbol the kit did not find: fix `defs` in `xsch.ini`).
-`overlaps` lists candidates for the render to judge; they do not fail the run.
+One line per step (netlist, autonets, guard, erc, overlaps, style, groups, render) and a last
+line: `PASS`, `FAIL: <steps>` or `INCOMPLETE` (a symbol the kit did not find: fix `defs` in
+`xsch.ini`). `overlaps` lists candidates for the render to judge; they do not fail the run.
+`style` warnings are drawing faults (a pin not left along its lead, four wires in one point, a
+text past the rightmost pin): fix them, they are not for the user to live with.
 
 Then look at the PNG it names, at the zoom a reader would use (`--zoom x1 y1 x2 y2` renders a
 part). Fix collisions by moving devices, not by moving labels onto wires, and verify again.

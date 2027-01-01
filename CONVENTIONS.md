@@ -58,6 +58,17 @@ inputs enter at the left edge; the output leaves at the right.
 - **Text on the sheet.** One title (size 0.4) and a few note lines (size 0.25) above the VDD rail.
   Nothing else is written on the sheet except net names, the leg currents and the labels listed
   under *Wires versus labels*.
+- **Text defers to the drawing.** The schematic is what the reader came for, and everything
+  else on the page defers to it. Over the drawing, no line of text ends to the right of the
+  drawing's rightmost pin: a longer note is wrapped, each line filled up to that x, and the
+  block of notes grows upwards, away from the drawing.
+- **A narrow sheet has its notes beside it.** The aim is the best use of the screen when the
+  design is viewed. Notes wrapped over a narrow drawing make a tall page in which the drawing
+  is small, so there the block stands to the right of the drawing, its top at the drawing's
+  top, wrapped to a column. `Sheet.notes(notes, box, title)` chooses for a 16:9 screen: over
+  the drawing, unless beside it shows the drawing at least a quarter larger. The placer calls
+  it for its title and notes; a bench keeps them above, because its simulator blocks stand at
+  the right.
 
 ## Device conventions
 
@@ -110,8 +121,10 @@ single parameter.
 
 ## Leg currents on the sheet
 
-Every leg of an analog cell carries its typical bias current as a text on the sheet, so a reader
-sees the current budget without opening a result.
+Every leg that carries a static current shows it as a text on the sheet, so a reader sees the
+current budget without opening a result. A leg that carries none shows nothing, and no zero is
+written: in logic, switches, drivers and level shifters it is understood that nothing flows at
+rest, and a row of zeros hides the one leg that does draw.
 
 - **Where.** Above the VDD rail wire for a leg that hangs from VDD, below the VSS rail wire for a
   leg that ends on VSS, centred on the leg's x. One annotation per rail connection; a leg whose
@@ -119,11 +132,13 @@ sees the current budget without opening a result.
   bottom device) gets one above and one below. A sub-cell instance gets its total supply current
   above its VDD pin.
 - **What.** The design value by hand at the nominal corner, in uA (`2 uA`, `0.5 uA`,
-  `2 uA (tail)`); a leg that carries nothing in steady state says `0 (start-up)`. If the
-  simulation disagrees with the hand value, the notes say so; the annotation keeps the design
-  value.
+  `2 uA (tail)`); a current that flows in one state only says which (`10 uA while Q is high`).
+  Never a zero: a leg that carries nothing in steady state (a start-up leg, a logic gate) has
+  no annotation. If the simulation disagrees with the hand value, the notes say so; the
+  annotation keeps the design value.
 - **How.** Size 0.25, same as the note lines; 40 units above the VDD rail, 15 below the VSS rail,
-  nothing else on that line. `Sheet.leg(x, rail_y, text, below)` places them alike on every sheet.
+  nothing else on that line. `Sheet.leg(x, rail_y, text, below)` places them alike on every
+  sheet, centred on the leg, and refuses a zero.
 - **Why above or below the rail.** The rails are the one place on every sheet that is empty,
   horizontal and shared by all legs, so the currents line up as a row a reader can sum.
 
@@ -143,6 +158,21 @@ labels. Every label has a reason, and the reasons are few:
 | bias voltages (vbp, vbn) | cascode gates, on 40-unit stubs | the reader follows the signal, not the bias |
 | net names (d1, a1, tail, g8) | on the wires, in free space | for reading and probing, not for connectivity |
 
+- **A pin is left along its lead.** A wire leaves a pin the way the pin's lead points: a pin on
+  the top of a device is reached from above, one on the bottom from below, one on the left
+  from the left, one on the right from the right. The wire continues the lead for at least one
+  grid step and turns afterwards. A wire that lands on a pin from another side makes a corner
+  at the pin, and the device no longer reads as standing in its branch. A schematic is there
+  to tell another designer what the circuit does, not only to carry a netlist.
+  `Sheet.vh(x, y, trunk_x, join_y)` leaves a top or bottom pin: along the lead to `join_y`, then
+  across to the trunk; `Sheet.hv` leaves a side pin. Two cases are no corner: a device that
+  hangs on a wire passing straight over its pin (lead and wire make a T), and a body strapped
+  to its source along the device's own line.
+- **No four wires in one point.** A crossing without a dot is two wires that are not
+  connected; a connection is always a T. Four wires meeting in a dot make the reader stop and
+  look for the dot, which is why Cadence warns of a solder dot on a crossover. Two branches
+  that join one trunk from opposite sides therefore join it at different heights, 20 units
+  apart.
 - **Orientation.** `flip 1` puts a lab_pin's text to the right of its pin, `flip 0` to the left;
   `rot 1` makes it vertical. Point the text away from the device and into empty space.
 - **One name per net.** A port and a differently named label on the same wire makes xschem keep
@@ -308,7 +338,11 @@ right, the feedback drawn as a visible wire loop.
       (`xsch overlaps` lists the candidates; the render decides.)
 - [ ] Every rail-connected device reaches its rail by a wire, body stubbed to source.
 - [ ] Pair gates outward; mirror gates on one straight bus; one visible diode tap per mirror.
-- [ ] Every leg has its typical bias current above the VDD rail or below the VSS rail.
+- [ ] Every leg that carries a static current has it above the VDD rail or below the VSS rail;
+      no leg says zero.
+- [ ] Every pin is left along its lead (top from above, bottom from below, left and right from
+      their sides), no four wires meet in one point, and no text passes the drawing's rightmost
+      pin (`xsch style cell.sch` reports nothing).
 - [ ] Labels counted, and each one has a reason from the table under *Wires versus labels*;
       signals are wired source to destination.
 - [ ] Matched devices are `m` multiples of a unit, and every applying row of *Notes a reviewer

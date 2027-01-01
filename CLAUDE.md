@@ -62,6 +62,7 @@ root `python3 -m xsch` is the same thing. User-facing text (README, skills, CONV
 | `autonets DECK.spice [--subckts]` | | 0 none, 1 found |
 | `erc SCH [--deck DECK.spice] [--external CELL]` | `.sym` files | 0 none or warnings only, 1 an error, 2 incomplete |
 | `overlaps SCH` | `.sym` files | 0 none, 1 candidates, 2 incomplete |
+| `style SCH` | `.sym` files | 0 none, 1 findings, 2 incomplete |
 | `groups SCH` | `.sym` files | 0 none or all in order, 1 problems, 2 incomplete |
 | `pins SCH [--inst NAME]` | `.sym` files | |
 | `symbol LIB/CELL [--raw]` | `.sym` files | 2 not found |
@@ -83,8 +84,8 @@ root `python3 -m xsch` is the same thing. User-facing text (README, skills, CONV
   same files, named by `defs` in `xsch.ini` or by `--defs` (erc, overlaps, groups, pins, symbol,
   verify). `--lib ROOT` is the older way and still works: the directory that contains the
   library directory, or the library itself.
-- `erc`, `overlaps`, `groups` and `verify` print `INCOMPLETE` and exit 2 when a symbol was not found,
-  which is no verdict; `pins` names the symbols in a last line.
+- `erc`, `overlaps`, `style`, `groups` and `verify` print `INCOMPLETE` and exit 2 when a symbol was
+  not found, which is no verdict; `pins` names the symbols in a last line.
 - A netlist run is clean when the log has no `IS MISSING` and no `SKIPPING` (an unescaped brace
   drops the instance). `netlist` and `verify` read the log.
 - `verify` does not fail on overlap candidates; the render judges them. Of the `erc` findings
@@ -92,7 +93,9 @@ root `python3 -m xsch` is the same thing. User-facing text (README, skills, CONV
   lacks, colliding names, an empty sub-cell) and a warning does not (what floats: an open bit,
   a tap that connects nothing); warnings are printed under the `erc` step and counted on the
   last line, `PASS with N warning(s)` (DECISIONS.md #12 to #16). A pin with nothing drawn on it
-  still fails, through `autonets`: its net has no name.
+  still fails, through `autonets`: its net has no name. A `style` finding (a pin whose wire
+  does not continue its lead, four wires in one point, a text over the drawing that passes its
+  rightmost pin; DECISIONS.md #18 to #22) is a warning too, counted on the same last line.
 
 Verify the example with xschem-claude (`<xc>` is the checkout). `init` writes `examples/xsch.ini`
 and `examples/xschemrc`, which are gitignored like `xsch_out/` and `.scratch/`:
@@ -100,7 +103,7 @@ and `examples/xschemrc`, which are gitignored like `xsch_out/` and `.scratch/`:
 ```
 cd examples && ../bin/xsch init --xschem-claude <xc>
 ../bin/xsch run dabg_gm1/gen_dabg_gm1.py     # rewrites lib/xk/dabg_gm1.{sch,sym}; byte-identical unless the drawing changed
-../bin/xsch verify lib/xk/dabg_gm1.sch       # PASS, 3 overlap candidates, 8 groups; then look at xsch_out/dabg_gm1.png
+../bin/xsch verify lib/xk/dabg_gm1.sch       # PASS, 1 overlap candidate, 8 groups; then look at xsch_out/dabg_gm1.png
 ../bin/xsch run miller_ota/gen_miller_ota.py # the placer's example: rewrites lib/xk/miller_ota.{sch,sym}
 ../bin/xsch verify lib/xk/miller_ota.sch     # PASS, no overlap candidates, 3 groups
 ../bin/xsch run tb_miller_ota/gen_tb_miller_ota.py   # the bench template's example: rewrites lib/xk/tb_miller_ota.sch
@@ -112,7 +115,9 @@ cd examples && ../bin/xsch init --xschem-claude <xc>
 A change to the placer is checked on both: `miller_ota` must still pass and be looked at, and
 the placer's own description of `dabg_gm1` (not kept in the repository; write it from
 `gen_dabg_gm1.py`'s devices, with `xsw` as a block and the two test sources left out of the
-columns) must still be EQUIVALENT to the netlist of `lib/xk/dabg_gm1.sch` under `verify --against`.
+columns) must still be EQUIVALENT to the netlist of `lib/xk/dabg_gm1.sch` under `verify --against`,
+with no `style` warning: it is the one drawing here that has a block's top and bottom pins and a
+port on a leg whose trunk leaves the other way.
 A change to the bench template is checked on `tb_miller_ota`: PASS, looked at, and the three
 ngspice numbers above. Its other shapes (series and feedback elements, a differential bench)
 are only in the unit tests, on fake symbols, so a change to how they are drawn is also rendered
@@ -135,7 +140,12 @@ prints; the logic is in the modules, which build on each other in this order.
   `xgroups` to its members in place and moves nothing. `Sheet.inst` returns the instance's
   placed pins (`Pins`, read through a `SymbolCache` made from the settings on first use, empty
   when the symbol is not found), so a generator wires to `pins["D"]`; `Sheet.bus`, `Sheet.tap`
-  and `Sheet.noconn` write a bus wire, a bus tap and a no-connect as wide as its net. The `xgroups` grammar (`GROUP_NAME`,
+  and `Sheet.noconn` write a bus wire, a bus tap and a no-connect as wide as its net.
+  `Sheet.vh` and `Sheet.hv` are the two-leg wires that leave a pin along its lead; `Sheet.leg`
+  writes a leg's current centred (`hcenter=true`) and refuses a zero; `Sheet.notes` puts title
+  and notes over the drawing, wrapped at its rightmost pin, or beside a narrow drawing: it
+  compares the scale at which a 16:9 screen shows each page and leaves the usual place only
+  for a quarter more (`NOTES_BESIDE`, `NOTE_COLUMN`). The `xgroups` grammar (`GROUP_NAME`,
   `GROUP_OWN_KEYS`, parse and format) is here because the writer needs it. `Sheet.gnd` writes
   `lab=` on every ground symbol: xschem does not take the symbol's default, and a ground
   without it netlists as an auto-named global net.
@@ -143,11 +153,16 @@ prints; the logic is in the modules, which build on each other in this order.
   `load_symbol` undoes the brace-block backslash level of the `K` block before reading it, so a
   template whose defaults are quoted expressions (sky130's `ad=\\"expr(...)\\"`) is read whole.
   `rotate` is xschem's ROTATION macro (flip mirrors x first, then rot); the tests pin its
-  values, and every pin, box and text position goes through it. `resolve_symbol` tries the flat
+  values, and every pin, box and text position goes through it. `Symbol.lead` says which way
+  a pin's lead points, read from the drawing (the straight line that ends on the pin, else the
+  box edge it stands on, else its place from the origin), and `Placed.lead` turns it with the
+  instance. `resolve_symbol` tries the flat
   layout, then the nested one (the layout of xschem-claude's own libraries). `Placed` joins an instance record with its
   symbol and gives absolute pins, the body box, and the boxes of the symbol's texts with `@attr`
   filled from the symbol's template overlaid by the instance's attributes. Text extents are an
-  estimate from the constants at the top of the file.
+  estimate (`text_width`, `wrap`, `text_bbox`): 52 units per em per unit of size and the
+  advance widths of DejaVu Sans, as measured on xschem-claude (HANDOFF.md), built in so that
+  a generator's output does not depend on the machine's font. `hcenter` and `vcenter` are read.
 - **`netlist.py` holds the runner, the deck reader and the guard.** The runner deletes a stale
   deck before the run and judges by the deck existing afterwards. `parse_element` separates
   nets from model by the element's first letter (X M Q J Z: nets then a model; E G: four nets;
@@ -162,7 +177,11 @@ prints; the logic is in the modules, which build on each other in this order.
 - **`check.py` composes the two.** `auto_named_nets` reads a `Deck`; `overlaps` reads `Rec`s and
   a `SymbolCache`. Which pairs count is decided in `overlaps()`: never wire against wire or
   body, never an instance's text against its own body, a wire against a text only when it
-  passes through the box.
+  passes through the box. `style()` holds the drawing rules a netlist cannot show, and what
+  they leave alone is decided there: a wire passing straight over a pin, a strap to the
+  device's own pin, a label or port symbol's pin (`NOT_A_LEAD`), a text centred on a point of
+  the drawing, a text wholly beside the drawing, and a text within 2 % of its width of the
+  edge.
 - **`groups.py` reads and checks instance groups** (matched devices whose named properties stay
   identical; enforced by the premium build, kept and ignored by xschem-claude). It reports what
   the premium build reports for a file (`xschem groups check` and `unread` there: differing
@@ -202,7 +221,11 @@ prints; the logic is in the modules, which build on each other in this order.
   trunks fed from the row above get the upper tracks, from below the lower ones, which is what
   keeps two drops in one column apart), and the sheet (`_emit`). `_emit` adds wires net by net
   through `Canvas.fits` (shared with the bench template), which refuses a segment that would
-  touch another net's wire or pin or cross a block; a refused trunk keeps the part in one column and labels the rest. `build` then reads
+  touch another net's wire or pin or cross a block; a refused trunk keeps the part in one column and labels the rest.
+  Where a lead from above and one from below meet a trunk that goes on to both sides, the side
+  with fewer terminals runs 20 units beside the track and joins the same vertical line
+  (`_trunk_shapes`), so that no four wires meet in one point; the plain trunk is the fallback.
+  A label stub on a block's top or bottom pin runs along the lead (`_upright`). `build` then reads
   the sheet back with `connect` and redraws with labels any net that differs, so a wrong
   drawing cannot be returned, only a labelled one. Two-lead devices left out of the columns
   are drawn lying down: in series with one gate (`_series`, `Dev.host`) or as a chain between
@@ -223,7 +246,8 @@ prints; the logic is in the modules, which build on each other in this order.
   no line crosses another's drops, and orders tracks by pin position, so wires from the supply
   and bias rows nest. `_emit` draws through the same `Canvas` as the placer (bodies and
   already placed names are obstacles), puts a ground symbol or a label on every lead no wire
-  reached, and names each wired piece of a net once at the longest free run. A name beside a
+  reached, and names each wired piece of a net once at the longest free run. Title and notes
+  stay over the drawing (`where="above"`): the simulator blocks stand at its right. A name beside a
   meter's wire is placed before the long wires, which is why a neighbouring pin can end up by
   label. Not done: a series element in the supply other than the meter, an element between two
   pins of one side, devices with more than two leads.
@@ -233,9 +257,9 @@ prints; the logic is in the modules, which build on each other in this order.
   is the one place that knows a checkout's layout (`src/xschem`, `<pdk>/xschem_libs/library.defs`,
   and through `workarea_paths` the `set ::NAME [file join $_ws ...]` lines of `<pdk>/cadence_style_rc`).
 - **`verify.py` runs every check and writes the short report** the skills quote (netlist,
-  autonets, guard, erc, overlaps, groups, render): one line per
+  autonets, guard, erc, overlaps, style, groups, render): one line per
   step, details only under a step that found something, a last line `PASS` (with the number of
-  `erc` warnings, if any), `FAIL: <steps>` or
+  `erc` and `style` warnings, if any), `FAIL: <steps>` or
   nothing but the `INCOMPLETE` line. It exists to cost an agent one call and a few hundred
   characters; keep it that short.
 - **`render.py`** runs xschem under `xvfb-run` with a Tcl `--command` script (load, zoom, print png).
@@ -273,6 +297,12 @@ prints; the logic is in the modules, which build on each other in this order.
   break is a PDK metal resistor, an offset source is permitted, a bench may hold anything) is
   stated in `CONVENTIONS.md` (*Device conventions*, the bench's meter bullet, the checklist) and
   in the draw-cell, draw-bench and groups skills.
+- The drawing rules of DECISIONS.md #18 to #22 (a pin left along its lead, no zero current, text
+  that defers to the drawing, no four wires in one point, a narrow sheet's notes beside it) are
+  stated in `CONVENTIONS.md` (*Sheet layout*, *Leg currents on the sheet*, *Wires versus labels*,
+  the checklist), the docstrings of `check.style` and `Sheet.notes`, the README's *Drawing
+  style* and the draw-cell and verify skills; the wording of each `style` line, of the placer's
+  `legs without a current` remark and of the zero refusal is asserted in the tests.
 - What a group is, and what is refused, is stated in `Sheet.group`, `xsch/groups.py`,
   `skills/xschem-groups/SKILL.md` and the README's *Instance groups*. `GROUP_OWN_KEYS` follows the
   premium build's `xschem groups excluded`.
@@ -287,11 +317,12 @@ prints; the logic is in the modules, which build on each other in this order.
 - `examples/lib/xk/dabg_gm1.{sch,sym}`, `miller_ota.{sch,sym}` and `tb_miller_ota.sch` are
   generator output (a unit test regenerates `dabg_gm1.sch` and compares it byte for byte, so a
   change to its drawing, to the writer or to a PDK helper it uses shows there; the other two
-  need symbol files and are regenerated by hand); `dabg_sw4.{sch,sym}` is not generated. `examples/miller_ota/miller_ota.png`
+  need symbol files and are regenerated by hand); `dabg_sw4.{sch,sym}` is not generated (its
+  title and note were placed beside the drawing with `Sheet.notes` on 2026-12-31, by script). `examples/miller_ota/miller_ota.png`
   and `examples/tb_miller_ota/tb_miller_ota.png` are those sheets' renders: replace one when its
   template changes the drawing. `examples/tb_miller_ota/tb_miller_ota_op.png` is the bench with
   its operating point: after the simulation, the bench's render command with `--annotate -o`. The bench's is rendered with its own frame (`xsch render
-  lib/xk/tb_miller_ota.sch --zoom -750 -395 1110 335 --size 2560 1006`): xschem's whole-sheet frame
+  lib/xk/tb_miller_ota.sch --zoom -630 -395 1090 335 --size 2560 1086`): xschem's whole-sheet frame
   cuts the end of the longest line of the simulator block, so the PNG that `verify` writes is not
   the stored one. The bench instantiates `xk/miller_ota`, so a changed symbol of
   that cell means regenerating the bench too. `examples/xschemrc.example` repeats by hand what

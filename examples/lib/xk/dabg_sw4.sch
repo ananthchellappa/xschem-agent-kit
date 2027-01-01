@@ -5,9 +5,22 @@ V {}
 S {}
 F {}
 E {}
-T {dabg_sw4: chop4's four-switch cross-bar with minimum-width 5 V PMOS switches, 0.42/0.5, bodies on VDD (loop 81, 2026-12-08). P1B low: A1-B1 and A2-B2. P2B low: A1-B2 and A2-B1.} 100 -800 0 0 0.4 0.4 {}
-T {Made for the current swap of dabg_gm1: a current-steering switch pays only Vsd for its Ron (26 k, 52 mV at 2 uA), while its overlap + channel charge scales with W and is what reaches the output} 100 -750 0 0 0.25 0.25 {}
-T {as swap-edge ripple (draft 2's 2/0.5: -0.42 mV at VREF per edge). The signal choppers of bz_amp keep chop4 (loop 77: their Ron is in the ripple budget there).} 100 -725 0 0 0.25 0.25 {}
+T {dabg_sw4: chop4's
+four-switch cross-bar with
+minimum-width 5 V PMOS
+switches, 0.42/0.5, bodies
+on VDD (loop 81,
+2026-12-08). P1B low:
+A1-B1 and A2-B2. P2B low:
+A1-B2 and A2-B1.} 860 -660 0 0 0.4 0.4 {}
+T {Made for the current swap of dabg_gm1: a
+current-steering switch pays only Vsd for its
+Ron (26 k, 52 mV at 2 uA), while its overlap +
+channel charge scales with W and is what
+reaches the output as swap-edge ripple (draft
+2's 2/0.5: -0.42 mV at VREF per edge). The
+signal choppers of bz_amp keep chop4 (loop
+77: their Ron is in the ripple budget there).} 860 -426 0 0 0.25 0.25 {}
 C {devices/iopin} 100 -300 0 1 {name=p4
 lab=A1}
 C {devices/iopin} 100 0 0 1 {name=p5

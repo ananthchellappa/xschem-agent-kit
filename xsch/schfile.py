@@ -20,6 +20,7 @@ rewrites a sheet must keep instance order.
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -280,6 +281,71 @@ class Sheet:
         for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
             self.wire(x1, y1, x2, y2)
 
+    def vh(self, x1: float, y1: float, x2: float, y2: float) -> None:
+        """A wire from (x1, y1) to (x2, y2) that leaves vertically and arrives horizontally. It is
+        the way out of a pin on the top or bottom of a device: the wire continues the pin's lead
+        and turns at y2, the height at which it joins its trunk. Two branches onto one trunk get
+        different heights, so that no four wires meet in one point."""
+        self.path((x1, y1), (x1, y2), (x2, y2))
+
+    def hv(self, x1: float, y1: float, x2: float, y2: float) -> None:
+        """A wire from (x1, y1) to (x2, y2) that leaves horizontally and arrives vertically: the
+        way out of a pin on the left or right of a device (a gate), and into a pin on the top or
+        bottom of one."""
+        self.path((x1, y1), (x2, y1), (x2, y2))
+
+    def notes(self, notes: list[str], box: tuple[float, float, float, float], title: str | None = None,
+              size: float = 0.25, lift: float = 100, where: str | None = None) -> str:
+        """The title and the notes of the sheet, put where the drawing stays largest on the
+        reader's screen. `box` is the drawing: x1, y1, x2, y2 of its pins and wires.
+
+        above   over the drawing, from its left edge: the last line `lift` units above the
+                drawing's top, no line passing its rightmost pin (a longer note is wrapped there,
+                one text of several lines), the block growing upwards.
+        beside  to the right of the drawing, its top at the drawing's top, wrapped to a column.
+                This is for a narrow sheet, whose notes above it would make a tall page with the
+                drawing small in it.
+        The choice is computed for a 16:9 screen: above, unless beside shows the drawing at least
+        a quarter larger; `where` forces one. A note that holds line breaks keeps them. Returns
+        "above" or "beside". Text widths are estimates (geom): look at the render."""
+        from . import geom
+        x1, y1, x2, y2 = box
+        lh = geom.LINE_PITCH * size
+
+        def block(width: float):
+            """(offset from the block's top, text, size) of each text, and the block's height."""
+            out, y, h = [], 0.0, 0.0
+            if title:
+                lines = geom.wrap(title, width, TITLE_SIZE)
+                out.append((0.0, "\n".join(lines), TITLE_SIZE))
+                h = len(lines) * geom.LINE_PITCH * TITLE_SIZE
+                y = 65 + (len(lines) - 1) * geom.LINE_PITCH * TITLE_SIZE
+            for note in notes:
+                lines = geom.wrap(note, width, size)
+                out.append((y, "\n".join(lines), size))
+                h = y + len(lines) * lh
+                y = h + 100 * size - lh               # one-line notes stand 25 apart
+            return out, h
+
+        def shown(width: float, height: float) -> float:
+            return min(16 / max(width, 1), 9 / max(height, 1))      # the scale at which a 16:9 screen shows the page
+
+        texts, h = block(x2 - x1)
+        top = y1 - lift - (h - lh if notes else 40)
+        best = ("above", x1, top, texts, shown(x2 - x1, y2 - top))
+        if where != "above" and (title or notes):
+            widest = max(geom.text_width(t, TITLE_SIZE if i == 0 and title else size)
+                         for i, t in enumerate(([title] if title else []) + list(notes)))
+            for col in range(NOTE_COLUMN, max(NOTE_COLUMN, int(widest) + 20) + 1, 20):
+                texts, h = block(col)
+                scale = shown(x2 - x1 + NOTES_BESIDE + col, max(y2 - y1, h))
+                if best[0] == "above" and (where == "beside" or scale >= 1.25 * best[4]) or best[0] == "beside" and scale > best[4]:
+                    best = ("beside", x2 + NOTES_BESIDE, y1, texts, scale)
+        place, x, top, texts, _ = best
+        for dy, text, sz in texts:
+            self.text(text, x, math.floor(top + dy), sz)
+        return place
+
     # buses --------------------------------------------------------------------------------
     def bus(self, *pts: tuple[float, float], lab: str | None = None) -> None:
         """Bus wires (drawn thick) through consecutive points. A wire is a bus because of the
@@ -416,11 +482,14 @@ class Sheet:
     def raw(self, s: str) -> None:
         self.lines.append(s if s.endswith("\n") else s + "\n")
 
-    # the rule of 2026-12-08: every leg carries its typical bias current on the rail --------
+    # a leg that carries a static current shows it on its rail --------------------------------
     def leg(self, x: float, rail_y: float, txt: str, below: bool = False, size: float = 0.25) -> None:
-        """Bias-current annotation centred on x: 40 units above a VDD rail, 15 below a VSS rail."""
-        w = 12 * len(txt) * (size / 0.25)
-        self.text(txt, x - w // 2, rail_y + 15 if below else rail_y - 40, size)
+        """The static current of a leg, centred on x: 40 units above a VDD rail, 15 below a VSS
+        rail. A leg without static current gets no text; a zero is refused."""
+        if is_zero(txt):
+            raise ValueError(NO_ZERO.format(txt=txt))
+        y = rail_y + 15 if below else rail_y - 40
+        self.lines.append(f"T {{{escape(txt)}}} {_n(x)} {_n(y)} 0 0 {size} {size} {{hcenter=true}}\n")
 
     # output -------------------------------------------------------------------------------
     def dumps(self) -> str:
@@ -445,6 +514,19 @@ class Pins(dict):
             raise KeyError(f"the symbol {self.symref} was not found, so its pins are unknown (no xsch.ini here? "
                            "give the Sheet a cache)")
         raise KeyError(f"{self.symref} has no pin {pin!r}; pins: {' '.join(self)}")
+
+
+TITLE_SIZE = 0.4
+NOTES_BESIDE = 160    # from the drawing's rightmost pin to a note block beside it: room for the port names there
+NOTE_COLUMN = 300     # the narrowest column a note block beside the drawing is wrapped to
+_ZERO = re.compile(r"[+-]?(0+\.?0*|\.0+)\s*[a-zA-Z\u00b5]*\s*(\(.*\))?")
+NO_ZERO = ("leg current {txt!r}: a leg shows a current only when it carries a static one; a leg that carries "
+           "none (logic, a switch, a level shifter, a start-up leg) gets no text, not a zero")
+
+
+def is_zero(txt: str) -> bool:
+    """A leg current that says zero: 0, 0 uA, 0.0 A, 0 (start-up)."""
+    return bool(_ZERO.fullmatch(txt.strip()))
 
 
 def _n(v: float) -> str:

@@ -8,10 +8,16 @@ origin): flip mirrors x first, then rot turns by 90-degree steps:
 with fx = -x if flip else x. So a vertical two-pin device (pins at (0,-30) and (0,30)) placed
 with rot 1 has its first pin at (+30, 0) and with rot 3 at (-30, 0).
 
-Text extents are estimates. xschem's built-in vector font advances FONTOFFSET = 40 units per
-character and is FONTHEIGHT + FONTDESCENT = 55 units tall at size 1; with Cairo the real font
-is used and the width differs by about 20 %. An exact box needs a running xschem with a
-display (xschem get bbox_selected). Use the estimate to find candidates, the render to judge.
+Text extents are estimates. xschem-claude draws text through Cairo in the system's sans-serif
+font, 52 drawing units per em at size 1, so a line is as wide as its characters' advance
+widths add up to and as tall as the font's ascent and descent. The table below holds the
+advance widths of DejaVu Sans, which is what "Sans-Serif" resolves to on most Linux systems.
+Measured on xschem-claude (`xschem get bbox_selected` of fourteen texts, sizes 0.2 to 1): the
+width is within 0.2 % when zoomed in and within about 3 % at the zoom of a whole-sheet render,
+where glyph advances are rounded to pixels; a line is 60.5 units per unit of size, and so is
+the pitch of a multi-line text. The table is built in, not read from the machine's font, so
+that a generator writes the same file everywhere. On a machine whose sans-serif is another
+font the widths are off by a few percent: the estimate finds candidates, the render judges.
 """
 from __future__ import annotations
 
@@ -21,11 +27,32 @@ from dataclasses import dataclass, field
 
 from . import schfile
 
-CHAR_ADVANCE = 40.0   # per character per unit size (xschem FONTOFFSET)
-LINE_HEIGHT = 55.0    # per line per unit size (FONTHEIGHT + FONTDESCENT)
-LINE_PITCH = 65.0     # between lines of a multi-line text (+ FONTWHITESPACE)
+EM = 52.0             # drawing units per em per unit of text size
+LINE_HEIGHT = 60.5    # per line per unit size (ascent + descent of the font)
+LINE_PITCH = 60.5     # between the lines of a multi-line text
+# advance widths of chr(32) .. chr(126) in thousandths of an em (DejaVu Sans, from its hmtx table)
+_ADVANCE = [int(v) for v in """
+ 318  401  460  838  636  950  780  275  390  390  500  838  318  361  318  337
+ 636  636  636  636  636  636  636  636  636  636  337  337  838  838  838  531
+1000  684  686  698  770  632  575  775  752  295  295  656  557  863  748  787
+ 603  787  695  635  611  732  684  989  685  611  685  390  337  390  838  500
+ 500  613  635  550  635  615  352  635  634  278  278  579  278  974  634  612
+ 635  635  411  521  392  634  592  818  592  592  525  636  337  636  838
+""".split()]
+_OTHER = 600          # a character outside the table
 
 BBox = tuple[float, float, float, float]   # x1, y1, x2, y2 with x1 <= x2, y1 <= y2
+
+
+WAYS = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}     # y grows downwards
+
+
+def turned(way: str | None, rot: int, flip: int) -> str | None:
+    """A direction of the symbol as an instance with this rotation and flip shows it."""
+    if way is None:
+        return None
+    v = rotate(*WAYS[way], rot, flip)
+    return next(k for k, w in WAYS.items() if w == v)
 
 
 def rotate(x: float, y: float, rot: int, flip: int) -> tuple[float, float]:
@@ -63,16 +90,48 @@ def bbox_overlap(a: BBox, b: BBox, slack: float = 0.0) -> bool:
     return not (a[2] + slack <= b[0] or b[2] + slack <= a[0] or a[3] + slack <= b[1] or b[3] + slack <= a[1])
 
 
-def text_bbox(text: str, x: float, y: float, rot: int, flip: int, size: float) -> BBox:
+def text_width(text: str, size: float = 0.25) -> float:
+    """Estimated width of a text in drawing units: its widest line."""
+    return max(sum(_ADVANCE[ord(c) - 32] if 32 <= ord(c) < 127 else _OTHER for c in ln)
+               for ln in text.split("\n")) * EM * size / 1000
+
+
+def wrap(text: str, limit: float, size: float = 0.25) -> list[str]:
+    """The text as lines no wider than limit, broken at spaces and filled from the first line on.
+    A text that already holds line breaks keeps them: its author chose them. A word wider than
+    limit stands alone on its line."""
+    if "\n" in text:
+        return text.split("\n")
+    lines, cur = [], ""
+    for word in text.split(" "):
+        trial = word if not cur else cur + " " + word
+        if cur and text_width(trial, size) > limit:
+            lines.append(cur)
+            cur = word
+        else:
+            cur = trial
+    return lines + [cur] if cur or not lines else lines
+
+
+def text_bbox(text: str, x: float, y: float, rot: int, flip: int, size: float,
+              hcenter: bool = False, vcenter: bool = False) -> BBox:
     """Estimated extent of a T record or a symbol text. Anchor: top-left of the text block for
-    rot 0 flip 0; flip 1 anchors at the right end; rot turns the block about the anchor."""
+    rot 0 flip 0; flip 1 anchors at the right end; rot turns the block about the anchor.
+    hcenter and vcenter (the text's attributes of that name) centre the block on the anchor."""
     lines = text.split("\n") or [""]
-    w = max(len(ln) for ln in lines) * CHAR_ADVANCE * size
+    w = text_width(text, size)
     h = (LINE_HEIGHT + LINE_PITCH * (len(lines) - 1)) * size
     # local box with the anchor at the origin; xschem draws text downward from the anchor
-    corners = [(0, 0), (w, 0), (0, h), (w, h)]
+    x0 = -w / 2 if hcenter else 0
+    y0 = -h / 2 if vcenter else 0
+    corners = [(x0, y0), (x0 + w, y0), (x0, y0 + h), (x0 + w, y0 + h)]
     pts = [place(cx, cy, x, y, rot, flip) for cx, cy in corners]
     return bbox_of(pts)
+
+
+def centred(attrs: dict[str, str]) -> tuple[bool, bool]:
+    """(hcenter, vcenter) of a text's attributes."""
+    return attrs.get("hcenter") == "true", attrs.get("vcenter") == "true"
 
 
 @dataclass
@@ -88,6 +147,7 @@ class Symbol:
     path: str
     pins: list[Pin] = field(default_factory=list)
     graphics: BBox | None = None            # lines, boxes, polygons, arcs (no texts)
+    segments: list[tuple[float, float, float, float]] = field(default_factory=list)   # lines and polygon edges
     texts: list[tuple[str, float, float, int, int, float, dict]] = field(default_factory=list)  # text, x, y, rot, flip, size, attrs
     attrs: dict[str, str] = field(default_factory=dict)   # the K block: type, format, template
 
@@ -101,6 +161,33 @@ class Symbol:
             if p.name == name:
                 return p
         raise KeyError(f"{os.path.basename(self.path)} has no pin {name!r}; pins: {[p.name for p in self.pins]}")
+
+    def lead(self, name: str) -> str | None:
+        """Which way a pin's lead points, away from the symbol, as the symbol is drawn: "up",
+        "down", "left" or "right"; None when the symbol does not say. A wire leaves the pin that
+        way. It is read from the drawing: the straight line that ends on the pin points from its
+        other end to the pin; without one, the edge of the symbol's box the pin stands on; at a
+        corner of the box or inside it, where the pin lies from the origin."""
+        p = self.pin(name)
+        ways = set()
+        for x1, y1, x2, y2 in self.segments:
+            for ax, ay, bx, by in ((x1, y1, x2, y2), (x2, y2, x1, y1)):
+                if abs(ax - p.x) < 1e-6 and abs(ay - p.y) < 1e-6 and (ax, ay) != (bx, by):
+                    ways.add(("up" if ay < by else "down") if ax == bx else
+                             ("left" if ax < bx else "right") if ay == by else "slant")
+        if len(ways) == 1 and "slant" not in ways:
+            return ways.pop()
+        if self.graphics:
+            g = self.graphics
+            edges = [way for way, on in (("up", p.y <= g[1]), ("down", p.y >= g[3]),
+                                         ("left", p.x <= g[0]), ("right", p.x >= g[2])) if on]
+            if len(edges) == 1:
+                return edges[0]
+        if abs(p.x) == abs(p.y):
+            return None
+        if abs(p.y) > abs(p.x):
+            return "up" if p.y < 0 else "down"
+        return "left" if p.x < 0 else "right"
 
 
 def load_symbol(path: str) -> Symbol:
@@ -119,10 +206,14 @@ def load_symbol(path: str) -> Symbol:
         elif r.kind in ("L", "B"):
             x1, y1, x2, y2 = r.coords
             pts += [(x1, y1), (x2, y2)]
+            if r.kind == "L":
+                sym.segments.append((x1, y1, x2, y2))
         elif r.kind == "P":
             n = int(r.fields[1])
             cs = [float(v) for v in r.fields[2:2 + 2 * n]]
-            pts += list(zip(cs[0::2], cs[1::2]))
+            poly = list(zip(cs[0::2], cs[1::2]))
+            pts += poly
+            sym.segments += [(*a, *b) for a, b in zip(poly, poly[1:])]
         elif r.kind == "A":
             x, y, rad = (float(v) for v in r.fields[1:4])
             pts += [(x - rad, y - rad), (x + rad, y + rad)]
@@ -197,6 +288,11 @@ class Placed:
         x, y = self.rec.xy
         return {p.name: place(p.x, p.y, x, y, self.rec.rot, self.rec.flip) for p in self.symbol.pins}
 
+    def lead(self, pin: str) -> str | None:
+        """Which way the pin's lead points as the instance is turned and flipped: "up", "down",
+        "left", "right" or None."""
+        return turned(self.symbol.lead(pin) if self.symbol else None, self.rec.rot, self.rec.flip)
+
     def bbox(self) -> BBox | None:
         """Graphics box of the instance (symbol lines/boxes, pins; no texts)."""
         if self.symbol is None or self.symbol.graphics is None:
@@ -227,7 +323,7 @@ class Placed:
             ax, ay = place(tx, ty, x0, y0, self.rec.rot, self.rec.flip)
             rot = (trot + self.rec.rot) % 4
             flip = tflip ^ self.rec.flip
-            out.append((shown, text_bbox(shown, ax, ay, rot, flip, size)))
+            out.append((shown, text_bbox(shown, ax, ay, rot, flip, size, *centred(tattrs))))
         return out
 
 

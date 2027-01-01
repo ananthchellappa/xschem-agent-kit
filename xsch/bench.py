@@ -781,11 +781,12 @@ class Bench(Cell):
                 taken.append(_labbox(spot[0], spot[1], n, spot[2], spot[3]))
         # the sheet, instances in the order described
         s = Sheet()
-        top = min(y_top, min(b[1] for b in taken)) - 60
-        for i, ln in enumerate(self._notes):
-            s.text(ln, x_left, top - 25 * (len(self._notes) - i))
-        if self._title:
-            s.text(self._title, x_left, top - 25 * len(self._notes) - 40, 0.4)
+        top = min(y_top, min(b[1] for b in taken))
+        right = max([v for _, w in cv.wires for v in (w[0], w[2])] + [lab[0] for lab in labels] + [g[0] for g in grounds]
+                    + [d.at(p)[0] for d in self.devs.values() for p in d.nets])
+        # above: the simulator's blocks stand where a note block beside the drawing would
+        s.notes(self._notes, (x_left, top, right, max(b[3] for b in taken)), self._title,
+                lift=85 if self._notes else 60, where="above")
         for d in self.devs.values():
             s.inst(d.symref, d.name, d.x, d.y, d.rot, d.flip, d.attrs)
         for x, y in grounds:

@@ -32,7 +32,7 @@ name per net, ground symbols, and the check that the drawing is the circuit desc
 |---|---|
 | `tb_miller_ota/gen_tb_miller_ota.py` | the description: `xsch run tb_miller_ota/gen_tb_miller_ota.py` |
 | `lib/xk/tb_miller_ota.sch` | what it writes (a bench has no symbol) |
-| `tb_miller_ota/tb_miller_ota.png` | the render, with its own frame: `xsch render lib/xk/tb_miller_ota.sch --zoom -750 -395 1110 335 --size 2560 1006` (the whole-sheet frame cuts the end of the longest simulator line) |
+| `tb_miller_ota/tb_miller_ota.png` | the render, with its own frame: `xsch render lib/xk/tb_miller_ota.sch --zoom -630 -395 1090 335 --size 2560 1086` (the whole-sheet frame cuts the end of the longest simulator line) |
 | `tb_miller_ota/tb_miller_ota_op.png` | the same sheet with the operating point on it: after the simulation, the same command with `--annotate` |
 
 What to look for on the render: the DUT in the middle; `VSUP` and `IB` in a row at the left
@@ -79,9 +79,9 @@ What the example shows:
   diode: a mirror whose ratio is in `W` (3/6 feeding 6/6), so only `L` and `nf` are forced, and
   the two sources are in two groups. `xsch groups` lists and checks them. The netlist
   and the render are the same with or without them; the premium build of xschem enforces them.
-- **The overlap estimate finding something true.** `xsch overlaps` reports the two test
-  sources' value texts against the rails (the `pwl(...)` stimulus is long) and the followers'
-  model texts nearly touching. A designer would shorten the stimulus text for the drawing.
+- **The overlap estimate finding something true.** `xsch overlaps` reports one candidate: the
+  offset test source's `pwl(...)` stimulus text, which is long and runs across the VSS rail. A
+  designer would shorten the stimulus text for the drawing.
 
 To run it, set this directory up once and verify (the files `init` writes here are local to
 your machine and ignored by git; `library.defs`, which registers `xk`, is kept as it is):
@@ -89,7 +89,7 @@ your machine and ignored by git; `library.defs`, which registers `xk`, is kept a
 ```
 cd examples
 xsch init --xschem-claude <xschem-claude checkout>     # writes xsch.ini and xschemrc
-xsch verify lib/xk/dabg_gm1.sch                        # PASS, 3 overlap candidates, 8 groups
+xsch verify lib/xk/dabg_gm1.sch                        # PASS, 1 overlap candidate, 8 groups
 xsch run miller_ota/gen_miller_ota.py                  # rewrites lib/xk/miller_ota.{sch,sym}
 xsch verify lib/xk/miller_ota.sch                      # PASS, no overlap candidates, 3 groups
 xsch run tb_miller_ota/gen_tb_miller_ota.py            # rewrites lib/xk/tb_miller_ota.sch

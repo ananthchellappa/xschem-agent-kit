@@ -2,7 +2,7 @@
 
 Tools and conventions for drawing [xschem](https://xschem.sourceforge.io/) schematics from code
 (by an AI agent or a script) that human designers accept: rails and rows, mirrors that read as
-mirrors, every net named, every leg's current on the sheet, and a proof that the drawing is the
+mirrors, every net named, the leg currents on the sheet, and a proof that the drawing is the
 circuit.
 
 The kit has three parts:
@@ -63,7 +63,7 @@ Ask Claude for a cell, a redraw or a bench; the skills drive these commands:
 
 ```
 xsch run gen_cell.py                                   # run a generator script; the kit is importable
-xsch verify lib/mylib/cell.sch                         # netlist, auto-named nets, connectivity, collisions, groups, render
+xsch verify lib/mylib/cell.sch                         # netlist, auto-named nets, connectivity, collisions, style, groups, render
 xsch verify lib/mylib/cell.sch --against before.spice  # a redraw: also EQUIVALENT / DIFFERENT, with net renames
 xsch symbol sky130_fd_pr/nfet3_g5v0d10v5               # type, pins, box and template defaults of a symbol
 xsch pins   lib/mylib/cell.sch --inst M1               # absolute pin coordinates
@@ -71,7 +71,7 @@ xsch conventions [heading]                             # the drawing rules, one 
 ```
 
 `verify` prints one line per step and ends with `PASS`, `FAIL: <steps>` or `INCOMPLETE`; the
-single steps are commands too (`netlist`, `guard`, `autonets`, `erc`, `overlaps`, `groups`, `render`;
+single steps are commands too (`netlist`, `guard`, `autonets`, `erc`, `overlaps`, `style`, `groups`, `render`;
 `xsch --help`). The tools are built to keep an agent's token use low: one call instead of six,
 short reports, no paths to repeat, and the rules readable a section at a time. The kit never
 writes to a library it did not create.
@@ -94,7 +94,7 @@ c.devices("""
     MN0 n IB   IB  VSS  W=2 L=2
 """)                                             # the netlist, in netlist order
 c.columns("MN0 | MP1 M1 | MN1 | MP2 M2")         # the floorplan: columns left to right
-c.currents(MP1="5 uA", MP2="5 uA", MN1="10 uA (tail)", MN0="5 uA")
+c.currents(MP1="5 uA", MP2="5 uA", MN1="10 uA (tail)", MN0="5 uA")   # only where a current flows at rest; never a zero
 print(c.write("lib/mylib"))
 ```
 
@@ -140,6 +140,29 @@ The simulator runs beside the deck, `cd xsch_out && ngspice -b tb_ota.spice`, so
 tb_ota.raw` leaves the operating point there. `xsch render lib/mylib/tb_ota.sch --annotate`
 then prints the sheet with it (`xsch_out/tb_ota_op.png`): the DUT's current at the meter, the
 current of every other source beside it.
+
+## Drawing style
+
+`xsch style` (a step of `xsch verify`, where its findings are warnings) reports what no netlist
+shows and a reader sees at once:
+
+- a pin whose wire does not continue its lead: a top pin is reached from above, a bottom pin
+  from below, a left or right pin from its side, and the wire turns afterwards (`s.vh`, `s.hv`).
+  Which way a lead points is read from the symbol's drawing;
+- four wires meeting in one point. A crossing without a dot is not a connection and a
+  connection is a T, so two branches join a trunk at different heights; the placer draws them
+  20 units apart;
+- a text over the drawing that ends to the right of its rightmost pin. `s.notes(notes, box,
+  title)` and the placer's `title()` and `note()` wrap title and notes there, growing upwards,
+  or put them beside a narrow drawing, whichever shows the drawing larger on a 16:9 screen.
+
+A leg shows a current only when it carries a static one: `Sheet.leg` centres it on the leg and
+refuses a zero, `currents(MP3=None)` tells the placer that a leg carries none, and
+`Cell(..., static=False)` that a whole cell does (logic, a switch, a level shifter).
+
+Text widths are an estimate from the advance widths of DejaVu Sans, the font xschem-claude
+draws with on most Linux systems: within 0.2 % of what it draws when zoomed in, and within
+about 3 % at the zoom of a whole sheet.
 
 ## Connectivity and buses
 
